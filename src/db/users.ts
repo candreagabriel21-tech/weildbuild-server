@@ -295,11 +295,12 @@ export async function createUser(username: string, password: string) {
 
   if (isReservedName(username)) return { error: "That username is reserved" };
   // Case-insensitive, so nobody can pose as "Alex" by registering "alex".
-  const existing = await prisma.user.findFirst({
-    where: { username: { equals: username, mode: "insensitive" } },
+  // Compared here: a database "ignore case" match treats "_" as any letter.
+  const similar = await prisma.user.findMany({
+    where: { username: { contains: username, mode: "insensitive" } },
     select: { username: true },
   });
-  if (existing) return { error: "Username already exists" };
+  if (similar.some((u) => u.username.toLowerCase() === username.toLowerCase())) return { error: "Username already exists" };
 
   const userKey = await getUniqueUserKey();
   const salt = generateSalt();

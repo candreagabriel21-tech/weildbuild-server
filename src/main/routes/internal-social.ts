@@ -1,7 +1,7 @@
 // Server-to-server checks used by Realtime and the Game Hosts.
 import { Router } from "express";
 import { safeHandler, isInternalRequest } from "../../shared/http";
-import { verifySession } from "../../db/sessions";
+import { sessionExists } from "../../db/sessions";
 import { getUser } from "../../db/users";
 
 export const internalSocialRouter = Router();
@@ -11,13 +11,9 @@ internalSocialRouter.use((req, res, next) => {
   next();
 });
 
+// A database error becomes a 500, which callers treat as "unknown, keep going".
 internalSocialRouter.post("/session", safeHandler(async (req, res) => {
-  const username = await verifySession(String(req.body?.token || ""));
-  if (!username) return res.json({ valid: false });
-  const user = await getUser(username);
-  const ban: any = user?.banned;
-  const expired = ban?.until && Date.parse(ban.until) <= Date.now();
-  return res.json({ valid: !!user && !(ban?.is_banned && !expired) });
+  return res.json({ valid: await sessionExists(String(req.body?.token || "")) });
 }));
 
 internalSocialRouter.post("/contact", safeHandler(async (req, res) => {

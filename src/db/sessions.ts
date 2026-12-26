@@ -114,6 +114,19 @@ export async function verifySession(token: string): Promise<string | null> {
   }
 }
 
+/**
+ * For Realtime/Game Hosts. Unlike verifySession it THROWS when the database
+ * can't be reached, so an outage is never mistaken for "signed out".
+ * Bans and sign-outs delete the session row, so this covers both.
+ */
+export async function sessionExists(token: string): Promise<boolean> {
+  if (await verifySession(token)) return true;
+  const payload = await verifyTicket(token);
+  if (!payload || isGuestName(payload.username)) return false;
+  const row = await prisma.session.findUnique({ where: { token } });
+  return row?.username === payload.username;
+}
+
 export async function deleteSession(token: string) {
   if (!token) return;
   cacheDropToken(token);
