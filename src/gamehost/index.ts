@@ -760,13 +760,18 @@ io.on("connection", (socket) => {
     const instance = resolvePlayerInstance(socket.id, p.instanceId);
     if (!instance) return;
 
+    // v1.2.1 security fix: cap chat length server-side too (the client
+    // caps at 200 chars; the socket limit alone was 1 MB).
+    const text = message.slice(0, 200).trim();
+    if (!text) return;
+
     // v1.5: the authoritative rules engine fires on_chat_message triggers.
-    worldSims.chat(instance.id, username, message);
+    worldSims.chat(instance.id, username, text);
 
     const chatMessage = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       username, // anti-spoof: authenticated name
-      message,
+      message: text,
       timestamp: Date.now(),
     };
 

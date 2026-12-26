@@ -389,6 +389,10 @@ const moderateSchema = z.object({
   username: z.string().min(1).max(30),
   message: z.string().max(200).optional(), // warn: custom warning text
   reason: z.string().max(200).optional(),  // ban: required reason
+  // v1.2.1 (user request): timed bans. durationMinutes is OPTIONAL - when
+  // missing/0/null the ban is PERMANENT. Stored as banned.until (ISO
+  // string); a ban whose until has passed no longer blocks login.
+  durationMinutes: z.number().int().min(0).max(60 * 24 * 365).optional(),
 });
 
 // POST /admin/moderate, warn / ban / unban / DELETE a player (v13.9 client Admin tab).
@@ -444,21 +448,29 @@ adminRouter.post("/moderate", safeHandler(async (req, res) => {
     if (!reason || !reason.trim()) {
       return res.status(400).json({ error: "A reason is required to ban a player." });
     }
+    // v1.2.1: timed ban support. No duration = permanent.
+    const minutes = parsed.data.durationMinutes ?? 0;
+    const until = minutes > 0 ? new Date(Date.now() + minutes * 60_000).toISOString() : null;
     await prisma.user.update({
       where: { username },
-      data: { banned: { is_banned: true, reason: reason.trim() } as any },
+      data: {
+        banned: {
+          is_banned: true,
+          reason: reason.trim(),
+          ...(until ? { until } : {}),
+        } as any,
+      },
     });
-    await createNotification(
-      username, "banned",
-      `Your account has been banned by ${admin}. Reason: ${reason.trim()}`,
-      admin,
-    );
+    const banText = until
+      ? `Your account has been banned by ${admin} until ${new Date(until).toUTCString()}. Reason: ${reason.trim()}`
+      : `Your account has been permanently banned by ${admin}. Reason: ${reason.trim()}`;
+    await createNotification(username, "banned", banText, admin);
     // Kick every active session, a banned player is logged out mid-game.
     await deleteUserSessions(username);
     // v1.4.7: deliver the ban pop-up to any OPEN app instantly, then the
     // Realtime server force-disconnects their sockets.
-    pushModerationToRealtime({ action: "ban", username, reason: reason.trim(), from: admin });
-    return res.json({ success: true, username, banned: { is_banned: true, reason: reason.trim() } });
+    pushModerationToRealtime({ action: "ban", username, reason: reason.trim(), from: admin, ...(until ? { until } : {}) });
+    return res.json({ success: true, username, banned: { is_banned: true, reason: reason.trim(), ...(until ? { until } : {}) } });
   }
 
   // ─── v1.9.0: admin role management (TOP ADMIN ONLY) ───

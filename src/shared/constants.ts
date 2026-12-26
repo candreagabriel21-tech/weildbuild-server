@@ -41,5 +41,13 @@ export const ALLOWED_USER_UPDATES = [
   "notify_purchases", "notify_games", "notify_toasts", "visual_settings", "language",
 ];
 
-/** Fields only admins may modify. */
-export const ADMIN_ONLY_FIELDS = ["admin_role", "banned", "webuy", "items_owned"];
+/**
+ * Fields only admins may modify.
+ *
+ * v1.2.1 security fix: `admin_role` and `banned` are NO LONGER editable
+ * through PUT /users (even by admins). A plain admin could previously
+ * promote themselves to top_admin or ban fellow admins, bypassing every
+ * rail that /admin/moderate enforces. Role and ban changes now go through
+ * /admin/moderate exclusively. Only economy fields remain here.
+ */
+export const ADMIN_ONLY_FIELDS = ["webuy", "items_owned"];

@@ -106,7 +106,16 @@ authRouter.post("/", safeHandler(async (req, res) => {
       const banned = result.error.startsWith("Account is banned");
       if (banned) {
         const reason = result.error.slice("Account is banned:".length).trim() || "No reason given";
-        return res.status(403).json({ error: result.error, banned: true, reason });
+        // v1.2.1: include the expiry (if any) so the client ban card can
+        // say "Banned until <date>" vs "Banned Permanently".
+        const bannedUser = await getUser(username);
+        const until = (bannedUser?.banned as any)?.until;
+        return res.status(403).json({
+          error: result.error,
+          banned: true,
+          reason,
+          ...(typeof until === "string" && until ? { until } : {}),
+        });
       }
       return res.status(401).json({ error: result.error });
     }

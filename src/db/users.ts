@@ -333,7 +333,26 @@ export async function createUser(username: string, password: string) {
 export async function verifyLogin(username: string, password: string) {
   const user = await getUser(username);
   if (!user) return { error: "Invalid username or password" };
-  if (user.banned?.is_banned) return { error: "Account is banned: " + (user.banned.reason || "No reason given") };
+  if (user.banned?.is_banned) {
+    // v1.2.1: timed bans - an expired ban no longer blocks login (the
+    // flag is left in place for history; treat it as lifted).
+    const until = (user.banned as any)?.until;
+    if (typeof until === "string" && until) {
+      const expiry = Date.parse(until);
+      if (Number.isFinite(expiry) && expiry <= Date.now()) {
+        // Auto-clear the expired ban so the profile shows unbanned too.
+        prisma.user.update({
+          where: { username: user.username },
+          data: { banned: { is_banned: false, reason: "" } as any },
+        }).catch(() => {});
+        // fall through to the normal password check
+      } else {
+        return { error: "Account is banned: " + (user.banned.reason || "No reason given") };
+      }
+    } else {
+      return { error: "Account is banned: " + (user.banned.reason || "No reason given") };
+    }
+  }
 
   const isValid = verifyPassword(password, user.password, user.salt, user.hash_version);
   if (!isValid) return { error: "Invalid username or password" };

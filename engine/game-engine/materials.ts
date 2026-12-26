@@ -112,6 +112,13 @@ export const MATERIALS: Record<string, MaterialDefinition> = {
   Leather:          { name: 'Leather',          color: '#ffffff', roughness: 0.7,  metalness: 0.0, friction: 0.5,  elasticity: 0.1,  density: 0.9,  physicalType: 'soft', textureSet: 'leather' },
   Lava:             { name: 'Lava',             color: '#ffffff', roughness: 0.5,  metalness: 0.0, friction: 0.7,  elasticity: 0.1,  density: 2.7,  physicalType: 'hard', textureSet: 'lava' },
   Magma:            { name: 'Magma',            color: '#ffffff', roughness: 0.6,  metalness: 0.0, friction: 0.7,  elasticity: 0.1,  density: 2.7,  physicalType: 'hard', textureSet: 'magma' },
+  // Studs: the classic LEGO-style studded baseplate look (Gray Lego Studs
+  // PBR set from Boracity). Grey already - color is white so the shipped
+  // albedo's own grey shows through, and the part colour picker tints it.
+  // v1.2.1 (user request): textureTileStuds 2 makes the stud pattern
+  // render 2x BIGGER on objects (one stud tile now spans 2x2 studs of
+  // surface instead of ~1 - the owner wanted the studs visibly larger).
+  Studs:            { name: 'Studs',            color: '#ffffff', roughness: 0.6,  metalness: 0.0, friction: 0.55, elasticity: 0.15, density: 1.1,  physicalType: 'hard', textureSet: 'studs', textureTileStuds: 2 },
   // Neon: not textured. The glow follows the part's own colour
   // (emissiveMatchesColor), so a blue Neon part glows blue - not the fixed
   // #FF4444 red it used to. emissiveIntensity 2.0 keeps the bright glow.

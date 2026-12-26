@@ -112,7 +112,15 @@ bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
   // Each sub-promise has its own catch that returns { ok: false, error },
   // so a failure in one section does not abort the others. The client
   // uses `ok` to decide whether to fall back to the legacy endpoint.
-  const targetUsername = (req.query.username as string) || username || null;
+  //
+  // v1.2.1 security fix (IDOR): the ?username= query param used to
+  // override the session user with NO ownership check, letting anyone
+  // read any player's notification inbox unauthenticated. The param is
+  // now only honored when it matches the verified session user; everyone
+  // else gets their own (or no) notifications.
+  const queryUsername = typeof req.query.username === "string" ? req.query.username : null;
+  const targetUsername =
+    (queryUsername && username && queryUsername === username) || !queryUsername ? username : null;
 
   const [gamesRes, itemsRes, notifRes] = await Promise.all([
     getAllGames()

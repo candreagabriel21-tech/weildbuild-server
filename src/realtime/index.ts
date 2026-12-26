@@ -454,12 +454,20 @@ io.on("connection", (socket: Socket) => {
     // Anti-spoof: the broadcast username is the verified identity.
     const username = verifiedUsername(socket);
     if (!gameId || !username || !message || typeof message !== "string") return;
+    // v1.2.1 security fix: the sender must actually be IN the game room
+    // (game:move already enforced this; chat did not, so any authenticated
+    // socket could spam any game by id), and messages are capped (the
+    // client caps at 200 chars; the socket limit alone was 1 MB).
+    const room = gameRooms.get(gameId);
+    if (!room || !room.has(socket.id)) return;
+    const text = message.slice(0, 200).trim();
+    if (!text) return;
     // Broadcast chat to everyone in the room (including sender for
     // echo confirmation)
     io.to(`game:${gameId}`).emit("game:chat", {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       username,
-      message,
+      message: text,
       timestamp: Date.now(),
     });
   });

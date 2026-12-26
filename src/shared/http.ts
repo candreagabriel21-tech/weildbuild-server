@@ -99,11 +99,19 @@ export function validateOrigin(req: Request, res: Response): boolean {
   return false;
 }
 
-/** Extract the client IP (Render proxy sends x-forwarded-for). */
+/**
+ * Extract the client IP (Render proxy sends x-forwarded-for).
+ *
+ * v1.2.1 security fix: the old code took x-forwarded-for[0] - the
+ * LEFTMOST entry, which is fully client-controlled. A spoofed XFF header
+ * bypassed every IP-keyed rate limit (register, guest, general_api...).
+ * With `app.set("trust proxy", 1)` set in main/index.ts, Express's
+ * req.ip already parses XFF correctly (only trusting the ONE proxy hop
+ * in front of us), so prefer req.ip and fall back to the socket address.
+ */
 export function clientIp(req: Request): string {
-  const xff = req.headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.length > 0) return xff.split(",")[0].trim();
-  if (typeof xff === "object" && xff && xff.length > 0) return xff[0];
+  const viaExpress = (req as unknown as { ip?: string }).ip;
+  if (typeof viaExpress === "string" && viaExpress.length > 0) return viaExpress;
   return req.socket.remoteAddress || "unknown";
 }
 
