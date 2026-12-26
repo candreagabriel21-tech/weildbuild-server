@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════════════════
 // WeildBuild DB, items, games, notifications, DMs, transactions
 // ═══════════════════════════════════════════════════════════
+import { isGuestName, cleanText } from "../shared/safety";
 import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./client";
@@ -226,7 +227,7 @@ function extractWorld(gameData: any): { studioState: any; worldMeta: any } {
 }
 
 export async function createGameRecord(gameData: any) {
-  const id = gameData.id || randomBytes(4).toString("hex");
+  const id = randomBytes(8).toString("hex");
   // v2.0: the world is stored PLAIN inside extra_data.studioState (user
   // decision: encryption only on export). The light metadata shares
   // extra_data; list views strip the heavy field on read.
@@ -260,7 +261,7 @@ export async function createGameRecord(gameData: any) {
     return flattenGame(created, { includeWorld: true, studioState });
   } catch (e: any) {
     console.error("[db] createGameRecord error:", e.message);
-    return { ...row, ...row.extraData };
+    throw e;
   }
 }
 
@@ -316,7 +317,7 @@ export async function updateGameRecord(gameId: string, updates: any) {
     });
   } catch (e: any) {
     console.error("[db] updateGameRecord error:", e.message);
-    return { ...game, ...updates };
+    throw e;
   }
 }
 
@@ -348,6 +349,7 @@ export async function createNotification(
   from?: string,
   options?: { title?: string; maxLen?: number; category?: string }
 ) {
+  if (isGuestName(username)) return null; // guests have no inbox
   const id = randomBytes(6).toString("hex");
   // v1.9.0: announcements carry an optional headline (letter subject) and
   // may be longer than the usual 500 chars (letters up to 2000).
@@ -416,7 +418,7 @@ export async function saveDMMessage(from: string, to: string, content: string) {
   const conversationKey = [from, to].sort().join("_");
   const message = {
     id, from, to, conversationKey,
-    content: sanitizeString(content, 1000),
+    content: cleanText(sanitizeString(content, 1000)),
   };
   try {
     await prisma.dm.create({ data: message });
@@ -515,6 +517,10 @@ export async function sendFriendRequest(from: string, to: string) {
   const fromUser = await getUser(from);
   if (!targetUser) return { error: "User not found" };
   if (from === to) return { error: "Cannot send request to yourself" };
+  if (isGuestName(to)) return { error: "Guests can't receive friend requests" };
+  if ((targetUser.blocked_users || []).includes(from) || (fromUser?.blocked_users || []).includes(to)) {
+    return { error: "You can't send a friend request to this player" };
+  }
   if ((targetUser.friends || []).includes(from)) return { error: "Already friends" };
 
   // v1.4.5: sent_requests on the SENDER mirrors friend_requests on the
@@ -561,6 +567,10 @@ export async function acceptFriendRequest(username: string, friend: string) {
   const user = await getUser(username);
   const friendUser = await getUser(friend);
   if (!user || !friendUser) return { error: "User not found" };
+  if (!(user.friend_requests || []).includes(friend)) return { error: "There is no friend request from that player" };
+  if ((user.blocked_users || []).includes(friend) || (friendUser.blocked_users || []).includes(username)) {
+    return { error: "You can't add this player" };
+  }
   if (!user.friends.includes(friend)) user.friends = [...(user.friends || []), friend];
   user.friend_requests = (user.friend_requests || []).filter((f: string) => f !== friend);
   user.notifications = [...(user.notifications || []), `You are now friends with ${friend}!`];

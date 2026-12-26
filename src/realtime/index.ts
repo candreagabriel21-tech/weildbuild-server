@@ -27,6 +27,8 @@
 //   • game:leave       , leave the game room
 //   • disconnect       , cleanup username index + all game rooms
 
+import { isGuestName, cleanText, floodLimiter, smallJson } from "../shared/safety";
+import { sessionStillValid, mayContact } from "../shared/main-client";
 import { createServer, IncomingMessage, ServerResponse } from "http";
 import { Server, Socket } from "socket.io";
 import { config, assertSecrets, SERVER_VERSION } from "../shared/config";
@@ -300,12 +302,23 @@ io.use(async (socket, next) => {
       return next(new Error("Invalid session ticket"));
     }
     // Verified identity for the lifetime of this socket
+    if (!(await sessionStillValid(token))) return next(new Error("Invalid session ticket"));
     socket.data.username = ticket.username;
     next();
   } catch {
     next(new Error("Invalid session ticket")); // fail closed
   }
 });
+
+// Drop players who were banned or signed out after connecting.
+setInterval(async () => {
+  for (const socket of io.sockets.sockets.values()) {
+    if (!(await sessionStillValid(socket.handshake.auth.token))) socket.disconnect(true);
+  }
+}, 60_000).unref();
+
+const chatFlood = floodLimiter(5, 5000);
+const pingFlood = floodLimiter(10, 10_000);
 
 // ─── Connection handler ───
 io.on("connection", (socket: Socket) => {
@@ -324,10 +337,11 @@ io.on("connection", (socket: Socket) => {
   // ─── Friend request routing ───
   // Client emits: socket.emit("friend:request", { from, to })
   // Server routes to the target user's socket by username.
-  socket.on("friend:request", (payload: FriendRequestPayload) => {
+  socket.on("friend:request", async (payload: FriendRequestPayload) => {
     const { from, to } = payload;
     if (!from || !to) return;
     if (from !== verifiedUsername(socket)) return; // anti-spoof
+    if (!pingFlood(from) || !(await mayContact(from, to, "request"))) return;
     const targetSocketId = usernameToSocketId.get(to);
     if (targetSocketId) {
       io.to(targetSocketId).emit("friend:request", { from, to });
@@ -339,11 +353,12 @@ io.on("connection", (socket: Socket) => {
     }
   });
 
-  socket.on("friend:accepted", (payload: FriendAcceptedPayload) => {
+  socket.on("friend:accepted", async (payload: FriendAcceptedPayload) => {
     // 'username' accepted 'friend's request, notify 'friend'
     const { username, friend } = payload;
     if (!username || !friend) return;
     if (username !== verifiedUsername(socket)) return; // anti-spoof
+    if (!pingFlood(username) || !(await mayContact(username, friend, "friend"))) return;
     const targetSocketId = usernameToSocketId.get(friend);
     if (targetSocketId) {
       io.to(targetSocketId).emit("friend:accepted", { username, friend });
@@ -354,10 +369,11 @@ io.on("connection", (socket: Socket) => {
   // ─── DM push (NEW) ───
   // The sender's client emits this AFTER the HTTP DM send succeeds;
   // the recipient then refreshes their chat.
-  socket.on("dm:new", (payload: DmNewPayload) => {
+  socket.on("dm:new", async (payload: DmNewPayload) => {
     const { from, to } = payload;
     if (!from || !to) return;
     if (from !== verifiedUsername(socket)) return; // anti-spoof
+    if (!pingFlood(from) || !(await mayContact(from, to, "friend"))) return;
     const targetSocketId = usernameToSocketId.get(to);
     if (targetSocketId) {
       io.to(targetSocketId).emit("dm:new", { from, to });
@@ -375,15 +391,17 @@ io.on("connection", (socket: Socket) => {
   // from the verified session (payload 'from' is ignored) - anti-spoof.
   // The HTTP /friends game_invite call PERSISTS the invite to the
   // recipient's inbox, so this push is only the instant-delivery path.
-  socket.on("game:invite", (payload: GameInvitePayload) => {
+  socket.on("game:invite", async (payload: GameInvitePayload) => {
     const from = verifiedUsername(socket);
     const { to, gameId, gameName, instanceId } = payload;
     if (!from || !to || !gameId) return;
+    if (!pingFlood(from) || !(await mayContact(from, to, "friend"))) return;
     const targetSocketId = usernameToSocketId.get(to);
     if (targetSocketId) {
       // (user request) pass the inviter's instanceId so the recipient can
       // join the SAME session via /instances/join { gameId, instanceId }.
-      io.to(targetSocketId).emit("game:invite", { from, to, gameId, gameName, instanceId });
+      const safeName = cleanText(String(gameName || "a game").slice(0, 50));
+      io.to(targetSocketId).emit("game:invite", { from, to, gameId: String(gameId).slice(0, 64), gameName: safeName, instanceId: String(instanceId || "").slice(0, 64) || undefined });
       console.log(`[game:invite] ${from} → ${to} (${gameName || gameId})`);
     } else {
       console.log(`[game:invite] ${from} → ${to} (offline, not relayed)`);
@@ -413,7 +431,7 @@ io.on("connection", (socket: Socket) => {
     room.set(socket.id, {
       socketId: socket.id,
       username, // verified username (anti-spoof)
-      avatar: avatar || null,
+      avatar: smallJson(avatar) ? avatar || null : null,
       position: [0, 0, 0],
       rotation: [0, 0, 0],
     });
@@ -424,7 +442,7 @@ io.on("connection", (socket: Socket) => {
     socket.to(`game:${gameId}`).emit("game:playerJoined", {
       socketId: socket.id,
       username,
-      avatar: avatar || null,
+      avatar: smallJson(avatar) ? avatar || null : null,
     });
     broadcastPlayerList(gameId);
   });
@@ -460,8 +478,8 @@ io.on("connection", (socket: Socket) => {
     // client caps at 200 chars; the socket limit alone was 1 MB).
     const room = gameRooms.get(gameId);
     if (!room || !room.has(socket.id)) return;
-    const text = message.slice(0, 200).trim();
-    if (!text) return;
+    const text = cleanText(message.slice(0, 200).trim());
+    if (!text || isGuestName(username) || !chatFlood(username)) return;
     // Broadcast chat to everyone in the room (including sender for
     // echo confirmation)
     io.to(`game:${gameId}`).emit("game:chat", {

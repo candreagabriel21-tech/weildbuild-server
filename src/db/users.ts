@@ -5,9 +5,10 @@
 // existing accounts (including the seeded WeildBuild admin) keep
 // working after the migration to the new servers.
 
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "crypto";
 import { prisma } from "./client";
 import { ALLOWED_USER_UPDATES, ADMIN_ONLY_FIELDS } from "../shared/constants";
+import { isGuestName, isReservedName, cleanText, smallJson } from "../shared/safety";
 
 // ─────────────────── Sanitization (ported) ───────────────────
 
@@ -83,8 +84,10 @@ export function filterUserUpdates(updates: any, isAdmin: boolean = false): any {
     if (key === "username") continue;
     if (key === "password" || key === "salt") continue;
     if (allowedFields.includes(key)) {
+      if ((key === "avatar" || key === "visual_settings") && !smallJson(updates[key])) continue;
+      if (key === "description" && typeof updates[key] !== "string") continue;
       if (typeof updates[key] === "string") {
-        filtered[key] = sanitizeString(updates[key], FIELD_MAX_LENGTHS[key] || 200);
+        filtered[key] = cleanText(sanitizeString(updates[key], FIELD_MAX_LENGTHS[key] || 200));
       } else {
         filtered[key] = updates[key];
       }
@@ -199,6 +202,7 @@ export async function getUniqueUserKey(): Promise<string> {
 
 export async function getUser(username: string) {
   if (!username || username.includes("..") || username.includes("/") || username.includes("\\")) return null;
+  if (isGuestName(username)) return guestProfile(username);
   try {
     const row = await prisma.user.findUnique({ where: { username } });
     return row ? rowToUser(row) : null;
@@ -220,6 +224,7 @@ export async function getUserByKey(key: string) {
 }
 
 export async function saveUser(username: string, data: any): Promise<{ error?: string }> {
+  if (isGuestName(username)) return {}; // guests are never stored
   try {
     const row = userToPrismaData({ ...data, username }, username);
     await prisma.user.upsert({
@@ -288,7 +293,12 @@ export async function createUser(username: string, password: string) {
   if (!password || password.length < 6) return { error: "Password must be at least 6 characters" };
   if (password.length > 128) return { error: "Password must be at most 128 characters" };
 
-  const existing = await getUser(username);
+  if (isReservedName(username)) return { error: "That username is reserved" };
+  // Case-insensitive, so nobody can pose as "Alex" by registering "alex".
+  const existing = await prisma.user.findFirst({
+    where: { username: { equals: username, mode: "insensitive" } },
+    select: { username: true },
+  });
   if (existing) return { error: "Username already exists" };
 
   const userKey = await getUniqueUserKey();
@@ -357,9 +367,6 @@ export async function verifyLogin(username: string, password: string) {
   const isValid = verifyPassword(password, user.password, user.salt, user.hash_version);
   if (!isValid) return { error: "Invalid username or password" };
 
-  const { resetRateLimit } = await import("./ratelimits");
-  await resetRateLimit(username);
-
   // Upgrade legacy SHA-256 hash to scrypt if needed
   if (!user.hash_version || user.hash_version < 1) {
     const newSalt = generateSalt();
@@ -383,106 +390,43 @@ export async function verifyLogin(username: string, password: string) {
   return { success: true, user };
 }
 
-// ─────────────────────── GUEST ACCOUNTS (v1.9.2) ───────────────────────
-// "Continue as Guest" creates a REAL, ephemeral account (Guest-1234).
-// It can join game instances and be seen online like anyone else, but
-// restricted routes reject it and LOGGING OUT deletes every trace.
+// ─────────────────────────── GUESTS ───────────────────────────
+// Guests have NO account. Nothing is stored: a short-lived signed ticket
+// carries a "Guest-123456" name, and this builds their profile on demand.
+// purgeGuestUser / sweepStaleGuests below only clean up OLD guest rows.
 
-/** Quick check: is this username a guest account? (cheap indexed lookup) */
 export async function isGuestUser(username: string): Promise<boolean> {
-  if (!username) return false;
-  try {
-    const row = await prisma.user.findUnique({
-      where: { username },
-      select: { isGuest: true },
-    });
-    return !!row?.isGuest;
-  } catch {
-    return false;
-  }
+  return isGuestName(username);
 }
 
-/**
- * Pick an unused Guest-NNNN username. Real registrations can NEVER contain
- * a dash (validateUsername only allows letters/digits/underscore), so every
- * "Guest-*" name in the database is one of ours - no collision is possible
- * with a human account. 4 digits first (Guest-1000..Guest-9999); if that
- * entire range somehow filled up, widen to 5, then 6 digits.
- */
-async function pickGuestUsername(): Promise<string> {
-  for (let digits = 4; digits <= 6; digits++) {
-    const min = 10 ** (digits - 1); // 1000, 10000, 100000
-    const span = 9 * min; // 9000, 90000, 900000 candidates
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const n = min + Math.floor(Math.random() * span);
-      const username = `Guest-${n}`;
-      const existing = await prisma.user.findUnique({
-        where: { username },
-        select: { username: true },
-      });
-      if (!existing) return username;
-    }
-  }
-  // Practically unreachable (would need ~9 million guests); fall back to a
-  // random 8-digit id so creation still succeeds.
-  return `Guest-${Math.floor(10000000 + Math.random() * 90000000)}`;
-}
-
-/**
- * Create a guest account. The password is 32 random hex characters that
- * NOBODY knows (not sent to the client, not stored anywhere else), so the
- * account can never be logged into again - the only ways in are the live
- * session we hand out, and Sign Out destroys everything.
- */
-export async function createGuestUser(): Promise<{
-  success: true; user: any;
-} | { error: string }> {
-  const username = await pickGuestUsername();
-  if (await getUser(username)) return { error: "Could not assign a guest ID - try again" };
-
-  const userKey = await getUniqueUserKey();
-  const salt = generateSalt();
-  // Random unguessable password - guests never log in with it.
-  const password = randomBytes(32).toString("hex");
-  const user = {
+function guestProfile(username: string) {
+  const now = new Date().toISOString();
+  return rowToUser({
     username,
-    password: secureHashPassword(password, salt),
-    salt,
-    hash_version: 1,
-    is_guest: true,
-    // v1.9.3: guests get their OWN look, different from a fresh player
-    // account: the Plain Shirt (SHIRT-9), the Void pants (PANTS-2) and the
-    // Porcelain skin tone. They also start with 0 WeBuy (they can't buy
-    // anything anyway, restricted routes reject guest accounts).
     avatar: { shirt: "SHIRT-9", left_leg: "PANTS-2", right_leg: "PANTS-2", face: "FACE-1", skin: "#f5f0e6" },
     webuy: 0,
-    items_owned: ["FACE-1", "SHIRT-9", "PANTS-2"],
-    friends: [] as string[],
-    friend_requests: [] as string[],
-    sent_requests: [] as string[],
-    description: "",
-    admin_role: "none",
-    banned: { is_banned: false, reason: "" },
-    created: new Date().toISOString(),
-    last_login: new Date().toISOString(),
-    notifications: [] as string[],
-    profile_visible: true,
-    notify_friends: true,
-    notify_purchases: true,
-    notify_games: true,
-    notify_toasts: true,
-    visual_settings: { dark_mode: true, ui_scale: 1, animations: true, reduce_motion: false },
-    language: "en",
-    blocked_users: [] as string[],
-    user_key: userKey,
-  };
-  const saveResult = await saveUser(username, user);
-  if (saveResult.error) {
-    console.error("[createGuestUser] saveUser failed:", saveResult.error);
-    return { error: `Could not start a guest session: ${saveResult.error}` };
+    itemsOwned: ["FACE-1", "SHIRT-9", "PANTS-2"],
+    isGuest: true,
+    created: now,
+    lastLogin: now,
+  });
+}
+
+// Numbers handed out recently, so two guests don't share a name.
+const takenGuestNames = new Map<string, number>();
+
+/** `wanted` is the digits the player saved on their device. Anything that
+ *  is not 4-10 digits, or is in use by someone else, is replaced. */
+export function createGuestUser(wanted?: unknown, previousName?: string | null): { user: any } {
+  const now = Date.now();
+  for (const [name, at] of takenGuestNames) if (now - at > 24 * 3600_000) takenGuestNames.delete(name);
+  let username = typeof wanted === "string" ? `Guest-${wanted}` : "";
+  if (!isGuestName(username) || (takenGuestNames.has(username) && previousName !== username)) {
+    do username = `Guest-${randomInt(100000, 1000000)}`;
+    while (takenGuestNames.has(username));
   }
-  console.log(`[guest] created ${username}`);
-  return { success: true, user };
+  takenGuestNames.set(username, now);
+  return { user: guestProfile(username) };
 }
 
 /**

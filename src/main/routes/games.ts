@@ -13,6 +13,8 @@ import { getUser, sanitizeString, isGuestUser } from "../../db/users";
 import { requireRateLimit } from "../../db/ratelimits";
 import { safeHandler, validateBody, clientIp } from "../../shared/http";
 import { attachUser, requireAuth, originOk } from "../middleware";
+import { cleanText } from "../../shared/safety";
+import { MAX_PLAYERS_LIMIT } from "../../shared/constants";
 import {
   bufferFromBase64,
   isValidWbworldBuffer,
@@ -99,6 +101,26 @@ function sanitizeWorldFields(gameData: any): void {
   }
 }
 
+/** Fields only the server may set, plus limits on what a publisher may ask for. */
+function protectGameFields(data: any): void {
+  for (const k of ["id", "plays", "creator", "created", "last_update", "primitives"]) delete data[k];
+  if (data.max_players !== undefined) {
+    const n = Math.floor(Number(data.max_players));
+    data.max_players = Number.isFinite(n) ? Math.min(Math.max(n, 1), MAX_PLAYERS_LIMIT) : 10;
+  }
+}
+
+/** Say so when a world can't be saved, instead of publishing without it. */
+function worldProblem(data: any): string | null {
+  if (data.studioState != null && sanitizeStudioState(data.studioState) === undefined) {
+    return "This world is too big or damaged, so it was not saved. Try removing some parts.";
+  }
+  if (data.world_b64 != null && sanitizeWorldB64(data.world_b64) === undefined) {
+    return "This world file is too big or damaged, so it was not saved.";
+  }
+  return null;
+}
+
 /** Read a single string query param (empty string counts as absent). */
 function qp(req: Request, name: string): string | null {
   const v = req.query[name];
@@ -144,8 +166,11 @@ gamesRouter.post("/", safeHandler(async (req, res) => {
   const body = parsed.data;
 
   const gameData: any = { ...body };
-  if (gameData.name) gameData.name = sanitizeString(gameData.name, 50);
-  if (gameData.description) gameData.description = sanitizeString(gameData.description, 200);
+  protectGameFields(gameData);
+  const problem = worldProblem(gameData);
+  if (problem) return res.status(413).json({ error: problem });
+  if (gameData.name) gameData.name = cleanText(sanitizeString(gameData.name, 50));
+  if (gameData.description) gameData.description = cleanText(sanitizeString(gameData.description, 200));
   // 1.4.6: side-view thumbnail (studio-generated) - validate or drop
   const thumb = sanitizeThumbnail(gameData.thumbnail);
   if (thumb) gameData.thumbnail = thumb; else delete gameData.thumbnail;
@@ -208,8 +233,11 @@ gamesRouter.put("/", safeHandler(async (req, res) => {
   }
 
   // Sanitize updates
-  if (updates.name) updates.name = sanitizeString(updates.name, 50);
-  if (updates.description) updates.description = sanitizeString(updates.description, 200);
+  protectGameFields(updates);
+  const problem = worldProblem(updates);
+  if (problem) return res.status(413).json({ error: problem });
+  if (updates.name) updates.name = cleanText(sanitizeString(updates.name, 50));
+  if (updates.description) updates.description = cleanText(sanitizeString(updates.description, 200));
   // 1.4.6: side-view thumbnail (studio-generated) - validate or drop
   const thumbUpd = sanitizeThumbnail(updates.thumbnail);
   if (thumbUpd) updates.thumbnail = thumbUpd; else delete updates.thumbnail;

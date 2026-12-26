@@ -9,7 +9,8 @@
 import { SignJWT, jwtVerify } from "jose";
 import { randomUUID } from "crypto";
 import { config } from "./config";
-import { SESSION_LIFETIME_SECONDS } from "./constants";
+import { SESSION_LIFETIME_SECONDS, GUEST_SESSION_SECONDS } from "./constants";
+import { isGuestName } from "./safety";
 
 function getSecretKey(): Uint8Array {
   if (!config.authSecret) {
@@ -31,7 +32,7 @@ export async function signSessionToken(username: string): Promise<string> {
   return new SignJWT({ sub: username, jti: randomUUID() })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt(now)
-    .setExpirationTime(now + SESSION_LIFETIME_SECONDS)
+    .setExpirationTime(now + (isGuestName(username) ? GUEST_SESSION_SECONDS : SESSION_LIFETIME_SECONDS))
     .sign(getSecretKey());
 }
 

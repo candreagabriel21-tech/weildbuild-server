@@ -3,7 +3,8 @@
 // ═══════════════════════════════════════════════════════════
 import { prisma } from "./client";
 import { signSessionToken, verifyTicket } from "../shared/jwt";
-import { MAX_SESSIONS_PER_USER } from "../shared/constants";
+import { MAX_SESSIONS_PER_USER, GUEST_SESSION_SECONDS } from "../shared/constants";
+import { isGuestName } from "../shared/safety";
 
 // ─── v1.10.3: in-memory session cache ───
 // verifySession() runs on EVERY authenticated request and used to hit
@@ -56,6 +57,9 @@ function cacheDropUser(username: string): void {
  * limit, exactly like the original system).
  */
 export async function createSession(username: string): Promise<string> {
+  // Guests have no database rows at all: the signed ticket IS the session.
+  if (isGuestName(username)) return signSessionToken(username);
+
   // Enforce the 5-device limit: evict the oldest sessions first
   const existing = await prisma.session.findMany({
     where: { username },
@@ -94,6 +98,11 @@ export async function verifySession(token: string): Promise<string | null> {
   if (cached) return cached;
   const payload = await verifyTicket(token);
   if (!payload) return null;
+  if (isGuestName(payload.username)) {
+    // Old 10-year guest tickets are refused.
+    const fresh = payload.expiresAt <= Date.now() / 1000 + GUEST_SESSION_SECONDS;
+    return fresh ? payload.username : null;
+  }
   try {
     const row = await prisma.session.findUnique({ where: { token } });
     if (!row) return null; // revoked (logout / password change / device eviction)

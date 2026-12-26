@@ -15,6 +15,8 @@
 // game:playerMoved, game:playerLeft) so the existing client works
 // unchanged.
 
+import { isGuestName, cleanText, floodLimiter, smallJson } from "../shared/safety";
+import { sessionStillValid } from "../shared/main-client";
 import express from "express";
 import { createServer } from "http";
 import { existsSync } from "node:fs";
@@ -376,9 +378,17 @@ io.use(async (socket, next) => {
   if (!ticket) {
     return next(new Error("Invalid session ticket"));
   }
+  if (!(await sessionStillValid(token))) return next(new Error("Invalid session ticket"));
   socket.data.username = ticket.username;
   next();
 });
+
+// Kick players who were banned or signed out after connecting.
+setInterval(async () => {
+  for (const socket of io.sockets.sockets.values()) {
+    if (!(await sessionStillValid(socket.handshake.auth.token))) socket.disconnect(true);
+  }
+}, 60_000).unref();
 
 // ── Helpers ──
 
@@ -390,9 +400,7 @@ function authName(socket: Socket): string {
 /** v1.9.2: guest accounts are "Guest-NNNN". Real usernames can NEVER contain
  * a dash (registration only allows letters/digits/underscore), so this prefix
  * test is an exact guest/non-guest split - no database lookup needed. */
-function isGuestName(username: string): boolean {
-  return typeof username === "string" && username.startsWith("Guest-");
-}
+const chatFlood = floodLimiter(5, 5000);
 
 function asRecord(payload: unknown): Record<string, unknown> {
   return typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
@@ -425,7 +433,7 @@ io.on("connection", (socket) => {
         `[gamehost] username spoof attempt from ${socket.id}: claimed "${claimed}", authenticated as "${username}"`
       );
     }
-    const avatar = p.avatar ?? null;
+    const avatar = smallJson(p.avatar) ? p.avatar ?? null : null;
     const instanceId = typeof p.instanceId === "string" ? p.instanceId : "";
     if (!instanceId) {
       socket.emit("game:error", { code: "instance_not_found", message: "No game instance was provided." });
@@ -762,8 +770,8 @@ io.on("connection", (socket) => {
 
     // v1.2.1 security fix: cap chat length server-side too (the client
     // caps at 200 chars; the socket limit alone was 1 MB).
-    const text = message.slice(0, 200).trim();
-    if (!text) return;
+    const text = cleanText(message.slice(0, 200).trim());
+    if (!text || !chatFlood(username)) return;
 
     // v1.5: the authoritative rules engine fires on_chat_message triggers.
     worldSims.chat(instance.id, username, text);

@@ -99,6 +99,8 @@ services:
     healthCheckPath: /health
     autoDeploy: true
     envVars:
+      - key: MAIN_SERVER_URL        # realtime asks Main who may contact whom
+        sync: false
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL

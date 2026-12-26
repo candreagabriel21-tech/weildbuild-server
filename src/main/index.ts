@@ -21,7 +21,7 @@ import { adminRouter } from "./routes/admin";
 import { storageRouter } from "./routes/storage";
 import { reportsRouter } from "./routes/reports";
 import { instancesRouter, internalRouter } from "./routes/instances";
-import { votesRouter } from "./routes/votes";
+import { internalSocialRouter } from "./routes/internal-social";
 import { bootstrapRouter } from "./routes/bootstrap";
 import { bridgeRouter, isBridgeConnected } from "../bridge/render-bridge";
 import { getEffectiveSettings } from "../db/settings";
@@ -145,9 +145,9 @@ app.use("/api/admin", adminRouter);
 app.use("/api/storage", storageRouter);
 app.use("/api/reports", reportsRouter);
 app.use("/api/instances", instancesRouter);
-app.use("/api/votes", votesRouter);
 
 // Server-to-server endpoints for the game hosts (NOT under /api)
+app.use("/internal/social", internalSocialRouter);
 app.use("/internal", internalRouter);
 
 // ── 404 + error handling ──

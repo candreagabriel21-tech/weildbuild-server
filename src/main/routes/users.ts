@@ -12,6 +12,14 @@ import {
 import { requireRateLimit } from "../../db/ratelimits";
 import { safeHandler, validateBody, clientIp } from "../../shared/http";
 import { attachUser, requireAuth, requireSelfOrAdmin, originOk } from "../middleware";
+import { publicProfile } from "../../shared/safety";
+
+/** Full record for yourself or an admin, public fields for everyone else. */
+async function profileFor(viewer: string | null, user: any) {
+  if (viewer === user.username) return stripSensitiveFields(user);
+  const role = viewer ? (await getUser(viewer))?.admin_role : null;
+  return role === "admin" || role === "top_admin" ? stripSensitiveFields(user) : publicProfile(user, viewer);
+}
 
 export const usersRouter = Router();
 
@@ -40,7 +48,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
     if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
 
     const results = await searchUsers(searchQuery);
-    return res.json(results);
+    return res.json(results.map((u: any) => publicProfile(u, (req as any).authUser)));
   }
 
   // ─── KEY-PROTOCOL: Look up user by Object Key (USER-1, USER-2, etc.) ───
@@ -50,7 +58,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
 
     const user = await getUserByKey(userKey);
     if (!user) return res.status(404).json({ error: "User not found" });
-    return res.json(stripSensitiveFields(user));
+    return res.json(await profileFor((req as any).authUser, user));
   }
 
   // Get specific user, public profile, rate limited
@@ -60,7 +68,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
 
     const user = await getUser(username);
     if (!user) return res.status(404).json({ error: "User not found" });
-    return res.json(stripSensitiveFields(user));
+    return res.json(await profileFor((req as any).authUser, user));
   }
 
   // List all users, REQUIRE authentication + pagination
@@ -72,7 +80,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
   const limit = Math.min(parseInt(qp(req, "limit") || "20", 10), 100);
   const offset = (page - 1) * limit;
 
-  const allUsers = (await getAllUsers()).map((u: any) => stripSensitiveFields(u));
+  const allUsers = (await getAllUsers()).map((u: any) => publicProfile(u, authResult));
   const paginated = allUsers.slice(offset, offset + limit);
 
   return res.json({

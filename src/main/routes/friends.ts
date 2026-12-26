@@ -16,6 +16,9 @@ import {
 import { requireRateLimit } from "../../db/ratelimits";
 import { safeHandler, validateBody, clientIp } from "../../shared/http";
 import { attachUser, requireAuth, originOk } from "../middleware";
+import { publicProfile, isGuestName } from "../../shared/safety";
+import { getGame } from "../../db/data";
+import { withUserLock } from "../../shared/lock";
 
 export const friendsRouter = Router();
 
@@ -82,7 +85,7 @@ friendsRouter.get("/", safeHandler(async (req, res) => {
   // Search users, public
   if (searchQuery) {
     const results = await searchUsers(searchQuery);
-    return res.json(results);
+    return res.json(results.map((u: any) => publicProfile(u, (req as any).authUser)));
   }
 
   // Get friend list, REQUIRES authentication
@@ -133,6 +136,11 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
   if ("error" in parsed) return;
   const body = parsed.data;
 
+  // One friend change at a time per player, so simultaneous clicks can't
+  // overwrite each other.
+  const b: any = body;
+  const other = String(b.to ?? b.friend ?? b.target ?? "");
+  return withUserLock([sessionUser, other], async () => {
   switch (body.action) {
     case "request": {
       // CRITICAL: "from" MUST match the session user
@@ -195,7 +203,8 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
       }
       const user = await getUser(body.username);
       const targetUser = await getUser(body.target);
-      if (!user) return res.status(404).json({ error: "User not found" });
+      if (!user || !targetUser) return res.status(404).json({ error: "User not found" });
+      if (body.target === body.username) return res.status(400).json({ error: "You can't block yourself." });
       if (!user.blocked_users) user.blocked_users = [];
       if (!user.blocked_users.includes(body.target)) user.blocked_users.push(body.target);
       user.friends = (user.friends || []).filter((f: string) => f !== body.target);
@@ -236,10 +245,11 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
       const rl = await requireRateLimit("send_message", sessionUser);
       if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
 
-      // Check if the recipient has blocked the sender
+      // Safety: only friends can message each other (blocking ends a friendship).
       const recipient = await getUser(body.to);
-      if (recipient && (recipient.blocked_users || []).includes(body.from)) {
-        return res.status(403).json({ error: "Cannot send message to this user." });
+      const me = await getUser(body.from);
+      if (!recipient || !(recipient.friends || []).includes(body.from) || (me?.blocked_users || []).includes(body.to)) {
+        return res.status(403).json({ error: "You can only message your friends." });
       }
 
       const sanitizedContent = sanitizeString(body.content, 1000);
@@ -256,12 +266,14 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
       if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
       const target = await getUser(body.to);
       if (!target) return res.status(404).json({ error: "Player not found." });
-      const gameName = typeof body.gameName === "string" && body.gameName ? body.gameName : "a game";
-      const link = typeof body.link === "string" && body.link ? body.link : "";
-      const msg = link
-        ? `${sessionUser} invited you to play "${gameName}". Play it: ${link}`
-        : `${sessionUser} invited you to play "${gameName}".`;
-      await createNotification(body.to, "game_invite", msg, sessionUser, {
+      if (isGuestName(body.to) || !(target.friends || []).includes(sessionUser) || (target.blocked_users || []).includes(sessionUser)) {
+        return res.status(403).json({ error: "You can only invite your friends." });
+      }
+      // The text is built here: nothing the sender typed (name or link) is used.
+      const game = await getGame(body.gameId);
+      const gameName = game?.name || (body.gameId.startsWith("preadded-") ? "a game" : null);
+      if (!gameName) return res.status(404).json({ error: "Game not found." });
+      await createNotification(body.to, "game_invite", `${sessionUser} invited you to play "${gameName}".`, sessionUser, {
         title: `${sessionUser} invited you to play!`,
       });
       return res.json({ success: true });
@@ -269,4 +281,5 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
     default:
       return res.status(400).json({ error: "Unknown action" });
   }
+  });
 }));

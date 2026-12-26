@@ -45,7 +45,7 @@ const logoutSchema = z.object({ action: z.literal("logout") });
 // No username/password from the client: the server invents both (the
 // password is random and unknown to anyone, so the account can never be
 // logged into again). Deleting on Sign Out is handled by the logout branch.
-const guestSchema = z.object({ action: z.literal("guest") });
+const guestSchema = z.object({ action: z.literal("guest"), number: z.string().max(20).optional() });
 const authActionSchema = z.discriminatedUnion("action", [registerSchema, loginSchema, changePasswordSchema, logoutSchema, guestSchema]);
 
 // POST /auth, register | login | changePassword | logout
@@ -92,7 +92,11 @@ authRouter.post("/", safeHandler(async (req, res) => {
   // ───── LOGIN ─────
   if (body.action === "login") {
     const { username, password: pwd } = body;
-    const rl = await requireRateLimit("login", username || clientIp(req));
+    // Keyed by IP + account, so a stranger's wrong guesses can't lock you out.
+    const account = username.toLowerCase().slice(0, 30);
+    const attemptKey = `${clientIp(req)}_${account}`;
+    const rl = (await requireRateLimit("login", attemptKey))
+      || (await requireRateLimit("login_account", account));
     if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
 
     const result = await verifyLogin(username, pwd);
@@ -123,7 +127,8 @@ authRouter.post("/", safeHandler(async (req, res) => {
     const { user } = result;
     if (!user) return res.status(500).json({ error: "Login failed" });
 
-    await resetRateLimit(username);
+    await resetRateLimit(`login_${attemptKey}`);
+    await resetRateLimit(`login_account_${account}`);
     const token = await createSession(username);
     setSessionCookie(res, token);
     return res.json({ success: true, user: stripSensitiveFields(user), sessionToken: token });
@@ -131,14 +136,12 @@ authRouter.post("/", safeHandler(async (req, res) => {
 
   // ───── GUEST (v1.9.2) ─────
   if (body.action === "guest") {
-    // Same anti-spam budget as registrations: guests create real rows too.
-    const rl = await requireRateLimit("register", clientIp(req));
+    const rl = await requireRateLimit("guest", clientIp(req));
     if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
 
-    const result = await createGuestUser();
-    if ("error" in result) return res.status(500).json({ error: result.error });
-
-    const { user } = result;
+    const old = extractToken(req);
+    const previous = old ? await verifySession(old) : null;
+    const { user } = createGuestUser(body.number, previous);
     const token = await createSession(user.username);
     setSessionCookie(res, token);
     return res.json({ success: true, user: stripSensitiveFields(user), sessionToken: token });

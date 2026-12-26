@@ -476,7 +476,13 @@ export class LuaInterpreter {
         return a - Math.floor(a / b) * b; // Lua: modulo follows the divisor's sign
       }
       case '^': return Math.pow(this.toNumber(left), this.toNumber(right));
-      case '..': return this.concat(left, expr.line) + this.concat(right, expr.line);
+      case '..': {
+        const a = this.concat(left, expr.line);
+        const b = this.concat(right, expr.line);
+        // A script must not be able to eat the server's memory.
+        if (a.length + b.length > 1_000_000) throw new LuaError('resulting string too large', expr.line);
+        return a + b;
+      }
       case '==': return this.equals(left, right);
       case '~=': return !this.equals(left, right);
       case '<': case '<=': case '>': case '>=': {

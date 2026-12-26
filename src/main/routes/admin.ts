@@ -418,6 +418,10 @@ adminRouter.post("/moderate", safeHandler(async (req, res) => {
   const parsed = validateBody(moderateSchema, req.body, res);
   if ("error" in parsed) return;
   const { action, username, message, reason } = parsed.data;
+  // Guests have no account to warn, ban or promote (and can't chat).
+  if (/^Guest-\d+$/.test(String((parsed.data as any).username))) {
+    return res.status(400).json({ error: "Guests have no account to moderate." });
+  }
 
   if (username === admin) {
     return res.status(400).json({ error: "You cannot moderate yourself." });

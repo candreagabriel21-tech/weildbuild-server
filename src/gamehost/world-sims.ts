@@ -224,7 +224,7 @@ export class WorldSimManager {
     // back to relay-only instead of an unhandled rejection.
     let worker: Worker;
     try {
-      worker = new Worker(resolveWorkerPath());
+      worker = new Worker(resolveWorkerPath(), { resourceLimits: { maxOldGenerationSizeMb: 256 } });
     } catch (e: unknown) {
       console.error(
         `[world-sims] instance ${instance.id} (game ${instance.gameId}) CANNOT START the simulation:`,
