@@ -35,3 +35,6 @@ desktop.ini
 
 # --- General logs ---
 *.log
+
+# --- Local test run (npm run local) ---
+.local-test/
