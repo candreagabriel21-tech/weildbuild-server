@@ -1,11 +1,11 @@
 @echo off
 REM ═══════════════════════════════════════════════════════════
-REM  WeildBuild bridge — STOP (clean)
+REM  WeildBuild bridge - STOP (clean)
 REM ═══════════════════════════════════════════════════════════
 REM  Stops ONLY the bridge node process, not every node.exe on the
 REM  machine. The old stop.bat ran `taskkill /f /im node.exe` which
 REM  nuked VS Code's TypeScript server, any dev server you had
-REM  open, and anything else running node — brutal. This one uses
+REM  open, and anything else running node - brutal. This one uses
 REM  wmic to find node.exe processes whose command line contains
 REM  this folder, and kills only those.
 REM

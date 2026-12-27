@@ -101,7 +101,7 @@ function healthHandler(_req: express.Request, res: express.Response) {
 // `latest` / `minimum` / `downloadUrl` unchanged, `downloads` is new.
 app.get("/version", async (_req, res) => {
   try {
-    // v1.10.2: same hard ceiling as /health — with the laptop offline the
+    // v1.10.2: same hard ceiling as /health - with the laptop offline the
     // relay fast-fails in ~0.2 s, this race is the second belt. The client
     // boot must never stall on a dead database path.
     const settings = await withTimeout(getEffectiveSettings(), 2500);

@@ -1,6 +1,6 @@
 @echo off
 REM ═══════════════════════════════════════════════════════════
-REM  WeildBuild Bridge — START (visible window with the live log)
+REM  WeildBuild Bridge - START (visible window with the live log)
 REM ═══════════════════════════════════════════════════════════
 REM  Runs the bridge worker (and with it the local Postgres + the
 REM  status page) in a window you can see. Use this for first-time
@@ -10,7 +10,7 @@ REM  install-on-laptop.ps1 keeps it running at every logon.
 REM
 REM  Safe even while the hidden bridge runs: the second instance
 REM  exits on its own (the status port 7878 is already taken) and
-REM  prints a clear message — no ghost, no race.
+REM  prints a clear message - no ghost, no race.
 REM ═══════════════════════════════════════════════════════════
 cd /d "%~dp0"
 title WeildBuild Bridge

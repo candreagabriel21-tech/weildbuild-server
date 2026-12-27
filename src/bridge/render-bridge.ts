@@ -9,7 +9,7 @@
 //      `/__bridge/poll?token=...` and `/__bridge/result?token=...`,
 //      which leaked it into Render's access logs, browser
 //      history, and any intermediate proxy's logs. The bridge
-//      job RPC is a remote Prisma/SQL/file API — a leaked token
+//      job RPC is a remote Prisma/SQL/file API - a leaked token
 //      is full laptop DB + filesystem control. Headers do not
 //      appear in URL logs.
 //      Backwards compat: the laptop worker still sends the token
@@ -28,7 +28,7 @@
 //      rejects, defense in depth).
 //   5. Logs redact the token (the original never logged it
 //      anyway, but the /__bridge/status response used to leak
-//      `version` only — this version adds nothing sensitive).
+//      `version` only - this version adds nothing sensitive).
 //
 // Behaviour is otherwise identical: enqueue() still fast-fails
 // when the laptop is offline (the deploy-paradox fix), the Proxy
@@ -136,7 +136,7 @@ function enqueue(job: Omit<Job, "jobId">): Promise<unknown> {
   // it can. (See the original's "deploy-paradox" comment.)
   if (!isBridgeConnected()) {
     return Promise.reject(
-      new Error("bridge offline — laptop not connected (fast-fail)")
+      new Error("bridge offline - laptop not connected (fast-fail)")
     );
   }
   // Defense in depth: reject storage.put jobs with unknown buckets
@@ -148,7 +148,7 @@ function enqueue(job: Omit<Job, "jobId">): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (pending.delete(jobId)) {
-        reject(new Error("bridge job timed out — laptop offline or slow?"));
+        reject(new Error("bridge job timed out - laptop offline or slow?"));
       }
     }, JOB_TIMEOUT_MS);
     pending.set(jobId, { resolve, reject, timer });
@@ -192,7 +192,7 @@ export function createBridgePrisma(): unknown {
 }
 
 // ─────────────────────────────────────────────────────────────
-// b2 shim — same surface the routes already import from src/b2/b2.ts.
+// b2 shim - same surface the routes already import from src/b2/b2.ts.
 // ─────────────────────────────────────────────────────────────
 function guessContentType(key: string): string {
   const ext = key.split(".").pop()?.toLowerCase();
@@ -277,19 +277,19 @@ function tokenOk(req: any): boolean {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Express routes — mount with:  app.use("/__bridge", bridgeRouter);
+// Express routes - mount with:  app.use("/__bridge", bridgeRouter);
 // Must be mounted AFTER app.use(express.json(...)) so /result
 // gets a parsed body.
 // ─────────────────────────────────────────────────────────────
 export const bridgeRouter = Router();
 
-// GET /__bridge/poll — laptop pulls the next job (held ≤ POLL_HOLD_MS).
+// GET /__bridge/poll - laptop pulls the next job (held ≤ POLL_HOLD_MS).
 // Auth via x-internal-token header (preferred) or ?token= (legacy).
 //
 // v1.11.1 BATCH PICKUP (opt-in): when the laptop sends `?batch=1` the
 // response is `{ jobs: [<job>, <job>, ...] }` with up to POLL_BATCH_MAX
 // jobs. Without `?batch=1` (or any pre-v1.11.1 laptop) the response is
-// the legacy single-job shape `{ jobId, type, ... }` — exactly one job
+// the legacy single-job shape `{ jobId, type, ... }` - exactly one job
 // per poll. The opt-in is important: a batched response given to an
 // old laptop that only reads top-level `jobId` would silently drop the
 // rest of the batch on the floor (the jobs have already been shifted
@@ -337,7 +337,7 @@ bridgeRouter.get("/poll", (req, res) => {
   })();
 });
 
-// POST /__bridge/result  { jobId, ok, data|error } — laptop pushes result.
+// POST /__bridge/result  { jobId, ok, data|error } - laptop pushes result.
 // Auth via x-internal-token header (preferred) or ?token= (legacy).
 // Body size capped at 8 MB to defend against a malicious laptop
 // pushing back a 50 MB Buffer.
@@ -356,7 +356,7 @@ bridgeRouter.post("/result", (req, res) => {
   res.status(204).end();
 });
 
-// GET /__bridge/status — always 200, never blocks. UNAUTHENTICATED
+// GET /__bridge/status - always 200, never blocks. UNAUTHENTICATED
 // on purpose: it carries no secrets, only a boolean + counts.
 // The laptop's status page and UptimeRobot poll this.
 bridgeRouter.get("/status", (_req, res) => {

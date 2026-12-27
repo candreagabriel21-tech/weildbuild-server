@@ -11,7 +11,7 @@ The exact files in `WeildBuild_v7.9_pass19.zip` are
 
 ---
 
-## PATCH 1 — replace `new Function(...)` in weildcode-engine.ts (RCE fix)
+## PATCH 1 - replace `new Function(...)` in weildcode-engine.ts (RCE fix)
 
 **File:** `src/lib/weildcode-engine.ts`
 **Where:** lines 2372–2414 (the `evalExpression` method body)
@@ -134,12 +134,12 @@ The user-facing behaviour is identical for any world that used
 the supported grammar (`a + b`, `score * 2`, `floor(x)`,
 `sqrt(pow(x,2)+pow(y,2))`, etc.). Worlds that abused `new Function`
 to do something the grammar doesn't allow will now silently
-evaluate to 0/null instead of running arbitrary JS — which is the
+evaluate to 0/null instead of running arbitrary JS - which is the
 whole point.
 
 ---
 
-## PATCH 2 — reject `__proto__`/`constructor`/`prototype` in studio-store.ts (pollution fix)
+## PATCH 2 - reject `__proto__`/`constructor`/`prototype` in studio-store.ts (pollution fix)
 
 **File:** `src/lib/studio-store.ts`
 **Where:** line 1973 (the `setGlobalVariable` action)
@@ -205,7 +205,7 @@ Add this loop before the assignment:
 
 ---
 
-## PATCH 3 — game-side latency fixes
+## PATCH 3 - game-side latency fixes
 
 ### 3a. Lower the remote-player interpolation delay
 
@@ -218,12 +218,12 @@ Find:
 export const REMOTE_INTERP_DELAY_MS = 300;
 ```
 
-The comment says "300 ms = 250 + 50 jitter budget" — but that
+The comment says "300 ms = 250 + 50 jitter budget" - but that
 assumes 4 Hz reporting (one sample every 250 ms). Your constant
 `PLAYER_REPORT_HZ = 40` means one sample every 25 ms, so the
 delay only needs to cover ~25 ms of report period + 50 ms jitter.
 At 300 ms you are rendering remote players a third of a second
-in the past — that IS the "they look laggy" feeling.
+in the past - that IS the "they look laggy" feeling.
 
 Replace with:
 
@@ -311,7 +311,7 @@ Replace with:
     // v7.10 (latency fix): cap is 600, not 6000. A stalled tab
     // used to accumulate 6000 corrections (~200 s of sim at 30 Hz),
     // then dump 3000 onto the renderer in one frame when the tab
-    // refocused — a 100 ms frame that took 2 s and looked like a
+    // refocused - a 100 ms frame that took 2 s and looked like a
     // freeze. With 600 the cap fills in ~20 s of sim, the renderer
     // catches up in one frame at most, and the head of the queue
     // (the OLDEST, stalest corrections) is dropped, not the tail.
@@ -364,7 +364,7 @@ is correct (and is what makes 3a's 120 ms delay safe).
 
 ---
 
-## PATCH 4 — rotate the leaked admin password (docs + test)
+## PATCH 4 - rotate the leaked admin password (docs + test)
 
 **Files:** `DEPLOY.md` lines 315–317, `tests/compat.ts` lines 35–38
 
@@ -383,12 +383,12 @@ credential."
 
 ---
 
-## PATCH 5 — rotate the .wbworld encryption key
+## PATCH 5 - rotate the .wbworld encryption key
 
 **File:** `src/lib/wbworld.ts` (and `server/engine/wbworld.ts`)
 
 The AES-256-GCM key is `SHA-256("wbworld-v1:9f3kd71qzwx4nc8p2m5vt06yb-key")`
-— a constant baked into every client. Anyone with the bundle can
+- a constant baked into every client. Anyone with the bundle can
 decrypt every .wbworld ever produced. The real fix is to derive
 the key from a per-install secret the user pastes once. The
 minimum-viable fix is to:
@@ -419,5 +419,5 @@ needs a migration plan. File it as a separate task.
   audit). Validate max parts / max joints / finite numeric fields
   before handing the worker the world.
 - `applyPlayerEffect` treating `actor = null` as "apply to ALL
-  players" (H32 in the audit) — `welu.onTick(function() welu.player:kill() end)`
+  players" (H32 in the audit) - `welu.onTick(function() welu.player:kill() end)`
   kills every player every tick.

@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-// WeildBuild DB console — opens with db.bat
+// WeildBuild DB console - opens with db.bat
 // ═══════════════════════════════════════════════════════════
 // A small REPL against the local embedded Postgres. Uses the
 // bridge's own prisma client (so it works on a laptop that has
@@ -16,7 +16,7 @@
 // Why this exists: the old local-sql.mjs was a $queryRawUnsafe
 // passthrough with a HELP text that literally coached the operator
 // toward `UPDATE users SET admin_role = 'top_admin' WHERE
-// username = 'WeildBuild'` — a privilege-escalation tutorial in
+// username = 'WeildBuild'` - a privilege-escalation tutorial in
 // the source tree. This one is read-only by default; any mutating
 // statement (INSERT/UPDATE/DELETE/ALTER/DROP/TRUNCATE) requires
 // you to type CONFIRM on a second line. The HELP examples are
@@ -138,7 +138,7 @@ async function resetDatabase() {
       return;
     }
   }
-  console.log("  ✓ database wiped. Start the bridge again (start.bat) — it rebuilds the");
+  console.log("  ✓ database wiped. Start the bridge again (start.bat) - it rebuilds the");
   console.log("    schema automatically on the next boot.");
   console.log("  (Close this console and re-open db.bat after the bridge has booted.)");
 }

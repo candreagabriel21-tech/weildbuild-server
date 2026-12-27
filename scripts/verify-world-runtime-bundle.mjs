@@ -1,12 +1,12 @@
 /**
- * verify-world-runtime-bundle.mjs — pass 28: end-to-end server proof.
+ * verify-world-runtime-bundle.mjs - pass 28: end-to-end server proof.
  *
  * Boots the REAL world-runtime bundle (dist/gamehost/world-runtime.bundle.js
- * — the single esbuild file the gamehost spawns per game instance, with
+ * - the single esbuild file the gamehost spawns per game instance, with
  * the Rapier wasm inlined) in a worker thread, sends the real 'init'
  * protocol message with a minimal world (baseplate + a Spawn part + an
  * unanchored block high above it), waits for 'ready', then reads live
- * snapshots and asserts the unanchored part actually FALLS — the
+ * snapshots and asserts the unanchored part actually FALLS - the
  * authoritative server simulation running the ported Rapier engine,
  * exactly as it will in production.
  *
@@ -21,7 +21,7 @@ import { existsSync } from 'node:fs';
 const here = dirname(fileURLToPath(import.meta.url));
 const bundle = join(here, '..', 'dist', 'gamehost', 'world-runtime.bundle.js');
 if (!existsSync(bundle)) {
-  console.error('✗ bundle missing — run node scripts/build-world-runtime.mjs first');
+  console.error('✗ bundle missing - run node scripts/build-world-runtime.mjs first');
   process.exit(1);
 }
 
@@ -75,7 +75,7 @@ worker.on('message', (m) => {
     if (lastY !== null && lastY < 2.0) {
       console.log(`✓ authoritative sim is stepping: 'faller' dropped ${firstY.toFixed(1)} -> ${lastY.toFixed(1)} (snapshots up to seq ${lastSeq})`);
       if (firstY - lastY < 9) {
-        console.error('✗ the part moved less than expected — physics may not be running at full gravity');
+        console.error('✗ the part moved less than expected - physics may not be running at full gravity');
         clearTimeout(timeout);
         worker.terminate();
         process.exit(1);

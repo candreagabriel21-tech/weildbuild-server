@@ -49,7 +49,7 @@ const execAsync = promisify(exec);
 
 // v1.10.1 BRIDGE MODE: with the laptop pull-bridge there is NO database
 // Render can reach directly. The two CLI steps below (prisma db push and
-// the tsx seed) build their own Prisma client and dial DATABASE_URL — on
+// the tsx seed) build their own Prisma client and dial DATABASE_URL - on
 // Render that either points at the retired Neon database or at nothing,
 // so every boot used to burn ~6 minutes of retries on a guaranteed
 // failure (and printed scary errors that were "completely harmless").
@@ -291,7 +291,7 @@ function bootstrapAdminFromEnv(): void {
 }
 
 // ─────────────────────────────────────────────────────────────
-// v1.10.2 BRIDGE BOOT TASKS — fully non-blocking.
+// v1.10.2 BRIDGE BOOT TASKS - fully non-blocking.
 // The laptop is NOT part of the deploy: Render must bind its port and
 // answer /health instantly even when the laptop is off. These tasks
 // (admin bootstrap, item re-sync, world migration) therefore run on a
@@ -312,7 +312,7 @@ function scheduleBridgeBootTasks(): void {
       return;
     }
     if (!isBridgeConnected()) {
-      // Laptop not dialed in yet — check again shortly. Zero blocking.
+      // Laptop not dialed in yet - check again shortly. Zero blocking.
       setTimeout(runNext, 5000);
       return;
     }
@@ -339,7 +339,7 @@ export async function ensureDatabase(): Promise<void> {
   console.log("─".repeat(58));
   if (BRIDGE_MODE) {
     console.log("[db-setup] BRIDGE MODE (USE_BRIDGE=1 or no DATABASE_URL): the laptop");
-    console.log("[db-setup] worker owns the database — it runs `prisma db push` on every start.");
+    console.log("[db-setup] worker owns the database - it runs `prisma db push` on every start.");
     console.log("[db-setup] Skipping the CLI schema sync and CLI seed (they cannot reach the");
     console.log("[db-setup] laptop's Postgres from Render). Items/admin still sync via the relay.");
     // v1.10.2: schedule the relay-dependent work in the background and

@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-// WeildBuild Bridge — laptop worker (the ONE file)
+// WeildBuild Bridge - laptop worker (the ONE file)
 // ═══════════════════════════════════════════════════════════
 // What it does, in one sentence: it polls the Render main server
 // over outbound HTTPS, runs each job against a LOCAL embedded
@@ -10,7 +10,7 @@
 //
 // ONE process does everything:
 //   1. boots an embedded Postgres (no installer, no Windows
-//      service, no password prompt — the binaries ship in
+//      service, no password prompt - the binaries ship in
 //      node_modules, the data lives in ./pgdata next to this file)
 //   2. runs `prisma db push` once so the schema matches schema.prisma
 //   3. runs the relay poll loop against Render
@@ -24,7 +24,7 @@
 // dies, so there is no `bridge.lock` file to go stale and no
 // "ghost" bridge from a crashed previous run. If you see
 // "EADDRINUSE" on startup it means another bridge is already
-// running — find it (Task Manager → node.exe in this folder) and
+// running - find it (Task Manager → node.exe in this folder) and
 // stop it with stop.bat, or just reboot. No more stale locks.
 //
 // Run it:
@@ -35,12 +35,12 @@
 //   db.bat      (open a SQL console against the local database)
 //
 // Config (in .env next to this file, or real env vars). The
-// installer writes .env for you — you almost never edit it by hand:
+// installer writes .env for you - you almost never edit it by hand:
 //   RENDER_URL        https://weildbuild-server.onrender.com
 //   INTERNAL_TOKEN    (same value Render has, in its Environment tab)
 //   STORAGE_DIR       D:\wb-storage   (optional, default .\wb-storage)
-//   USE_EMBEDDED_PG   1 (default) — set 0 to use an external Postgres
-//   PG_DATA_DIR       (optional, default .\pgdata — delete it to reset)
+//   USE_EMBEDDED_PG   1 (default) - set 0 to use an external Postgres
+//   PG_DATA_DIR       (optional, default .\pgdata - delete it to reset)
 //   PG_PORT           (optional, default 5433)
 //   PG_PASSWORD       (required on first init; the installer writes it)
 
@@ -53,7 +53,7 @@ import { execSync } from "node:child_process";
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 
 // ── .env loader (no dotenv dependency) ──
-// Strips inline `# comments` and surrounding quotes — the old
+// Strips inline `# comments` and surrounding quotes - the old
 // hand-rolled parser left `INTERNAL_TOKEN=abc123 # note` with the
 // trailing comment baked into the token, which broke auth in a
 // way that was nearly impossible to debug.
@@ -82,7 +82,7 @@ const STATUS_PORT = parseInt(process.env.WB_STATUS_PORT || "7878", 10);
 //
 //   POLL_IDLE_GAP_MS  - the gap between the previous poll finishing and
 //                      the next one starting. The old default was a flat
-//                      5000 ms — which means a job that arrived on Render
+//                      5000 ms - which means a job that arrived on Render
 //                      the instant the laptop went to sleep waited an
 //                      average of 2500 ms before anyone picked it up.
 //                      At 200 ms the average wait is 100 ms. Long-poll
@@ -136,7 +136,7 @@ function acquireLock() {
     statusServer.once("error", (e) => {
       if (e.code === "EADDRINUSE") {
         console.error(`✗ Another WeildBuild bridge is already running (status port ${STATUS_PORT} is taken).\n` +
-          `  Stop it with stop.bat (or close its window) and try again. No stale lock — the port freed\n` +
+          `  Stop it with stop.bat (or close its window) and try again. No stale lock - the port freed\n` +
           `  automatically when the other process exited, this just means it is still running RIGHT NOW.`);
         process.exit(3);
       }
@@ -210,7 +210,7 @@ function safeStoragePath(bucket, key) {
 let pg = null;
 async function bootDatabase() {
   if (!USE_EMBEDDED_PG) {
-    log("USE_EMBEDDED_PG=0 — using external DATABASE_URL, skipping embedded Postgres boot");
+    log("USE_EMBEDDED_PG=0 - using external DATABASE_URL, skipping embedded Postgres boot");
     return;
   }
   const needsInit = !fs.existsSync(path.join(PG_DATA_DIR, "PG_VERSION"));
@@ -284,7 +284,7 @@ function ensurePrismaClient() {
     } catch {}
   }
   if (!looksReal) {
-    log("Prisma client is missing or a placeholder — running prisma generate…");
+    log("Prisma client is missing or a placeholder - running prisma generate…");
     runPrismaCmd("generate", 180_000);
   }
 }
@@ -323,7 +323,7 @@ async function doJob(job) {
   if (job.type === "db") {
     if (job.model === "$") {
       // $executeRaw -> $executeRawUnsafe, $queryRaw -> $queryRawUnsafe.
-      // NOTE: the laptop does NOT trust the SQL — Render is the only
+      // NOTE: the laptop does NOT trust the SQL - Render is the only
       // thing that ever calls these (the bridge proxy on the server
       // emits them from the prisma.$executeRaw tagged-template call
       // site, which already uses parameter binding). A third party
@@ -386,7 +386,7 @@ async function pollOnce() {
     { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) }
   );
   if (res.status === 401) {
-    console.error("✗ 401 — INTERNAL_TOKEN in .env does not match Render. Fix .env, then restart.");
+    console.error("✗ 401 - INTERNAL_TOKEN in .env does not match Render. Fix .env, then restart.");
     await sleep(5000);
     return;
   }
@@ -448,7 +448,7 @@ async function runOneJob(job) {
 }
 
 async function pollLoop() {
-  log(`polling ${RENDER_URL}/__bridge/poll (outbound long-poll) — press Ctrl+C to stop`);
+  log(`polling ${RENDER_URL}/__bridge/poll (outbound long-poll) - press Ctrl+C to stop`);
   let backoff = 0;
   while (!exiting) {
     stats.polls++;
@@ -465,7 +465,7 @@ async function pollLoop() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Status page — http://localhost:7878
+// Status page - http://localhost:7878
 // ONE place to look. No more "BRIDGE NOT OPEN" guessing: it
 // shows the laptop's view (poll loop alive + DB up) and pings
 // Render's /__bridge/status (Render's view of the laptop) and
@@ -511,7 +511,7 @@ async function go(){
     r.innerHTML =
       '<div class="row">'+dot(j.pollAlive, j.pollBackoff)+'<div class="label">Poll loop is '+(j.pollAlive?'alive':'backing off')+'</div><div class="small">'+(j.pollBackoff?('retry in '+j.pollBackoff+'ms'):'')+'</div></div>'
       + '<div class="row">'+dot(j.dbUp)+'<div class="label">Local database (embedded Postgres on :'+j.pgPort+')</div><div class="small">'+(j.dbUp?'running':'down')+'</div></div>'
-      + '<div class="row">'+dot(j.renderSeesLaptop)+'<div class="label">Render sees this laptop</div><div class="small">'+(j.renderSeesLaptop?'connected — Render accepts jobs':'not yet — Render says <code>connected:false</code>. Wait for the next poll, or check INTERNAL_TOKEN.')+'</div></div>'
+      + '<div class="row">'+dot(j.renderSeesLaptop)+'<div class="label">Render sees this laptop</div><div class="small">'+(j.renderSeesLaptop?'connected - Render accepts jobs':'not yet - Render says <code>connected:false</code>. Wait for the next poll, or check INTERNAL_TOKEN.')+'</div></div>'
       + '<div class="row"><span class="dot '+(j.lastError?'bad':'ok')+'"></span><div class="label">Last error</div><div class="small">'+(j.lastError||'none')+'</div></div>';
     document.getElementById('ok').textContent = j.ok;
     document.getElementById('fail').textContent = j.fail;
@@ -527,7 +527,7 @@ let pollAlive = false;
 let pollBackoff = 0;
 
 async function renderSeesLaptop() {
-  // The laptop asks Render: "do you see me?" — Render's
+  // The laptop asks Render: "do you see me?" - Render's
   // /__bridge/status is unauthenticated on purpose (it carries no
   // secrets, just a boolean + counts). The token is NOT in the
   // URL anymore (the original leaked it in Render's access logs).
@@ -599,11 +599,11 @@ process.on("uncaughtException", (e) => {
 async function main() {
   await acquireLock(); // single-instance guard = the status port
   startStatusServer();
-  log(`status page: http://localhost:${STATUS_PORT}  (open this in a browser — ONE place to look)`);
+  log(`status page: http://localhost:${STATUS_PORT}  (open this in a browser - ONE place to look)`);
   try {
     await boot();
   } catch {
-    console.error("✗ boot failed — fix the error above and start the bridge again (start.bat).");
+    console.error("✗ boot failed - fix the error above and start the bridge again (start.bat).");
     process.exit(1);
   }
   prisma = await loadPrismaClient();

@@ -312,7 +312,7 @@ export function pushSnapshot(data: {
   if (data.parts && data.parts.length > 0) {
     // v1.11 (latency fix): cap is 600, not 6000. A stalled tab used to
     // accumulate 6000 corrections (~200 s of sim at 30 Hz), then dump 3000
-    // onto the renderer in one frame when the tab refocused — a 100 ms
+    // onto the renderer in one frame when the tab refocused - a 100 ms
     // frame that took 2 s and looked like a freeze. With 600 the cap fills
     // in ~20 s of sim, the renderer catches up in one frame at most, and
     // the head of the queue (the OLDEST, stalest corrections) is dropped,

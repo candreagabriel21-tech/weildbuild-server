@@ -1,4 +1,4 @@
-# WeildBuild Bridge — simplified rebuild (v1.11)
+# WeildBuild Bridge - simplified rebuild (v1.11)
 
 Your old bridge had **30+ scripts** to do four jobs (start, stop,
 db, status). This rebuild does the same four jobs in **6 files**,
@@ -24,7 +24,7 @@ wb-bridge-rebuild/
 ```
 
 That's it. No `run-bridge-forever.bat`. No `reset-local-db.bat`
-(folded into `db.bat` — type `RESET` inside the console). No
+(folded into `db.bat` - type `RESET` inside the console). No
 `run-install.bat`. No `start-bridge.bat` / `stop-bridge.bat`
 (renamed to `start.bat` / `stop.bat`). No `bridge-supervisor.mjs`
 and its `localhost:5490` control port. No VBS in your Startup
@@ -48,7 +48,7 @@ folder. No `bridge.lock` file that goes stale.
      `/__bridge/status` returns `connected: true`)
    If all three are green, you're done. If "Render sees this
    laptop" is red, your `INTERNAL_TOKEN` in `.env` does not match
-   Render's. Wait 30 s and refresh before panicking — the laptop
+   Render's. Wait 30 s and refresh before panicking - the laptop
    polls every 30 s and the first one after boot can take that
    long.
 
@@ -68,7 +68,7 @@ then db. The status page is the single source of truth.
    - the `new Function(...)` RCE in `weildcode-engine.ts`
      (replaced by `safe-math.ts`, which I tested against 33 cases
      including `process.env`, `require('fs')`, template literals,
-     and `Math.sqrt` — all attack payloads return null, all
+     and `Math.sqrt` - all attack payloads return null, all
      legitimate math evaluates correctly)
    - the `__proto__` / `constructor` prototype pollution in
      `studio-store.ts`
@@ -101,23 +101,23 @@ Three reasons, all in the old code:
    hard (power loss, blue screen, `taskkill /f /im node.exe` from
    the old `stop.bat`), the lock file stayed behind and the next
    start printed "WeildBuild bridge is already running" and
-   exited — even though nothing was running. Plus the old
+   exited - even though nothing was running. Plus the old
    `stop.bat` ran `taskkill /f /im node.exe` with no filter,
    which killed every node process on the machine, including
-   the auto-start keeper (`run-bridge-forever.bat`) — so the
+   the auto-start keeper (`run-bridge-forever.bat`) - so the
    keeper was dead, the lock was stale, and the next logon
    started a fresh bridge that immediately exited because of
    the stale lock. **The new version uses the status port
    (127.0.0.1:7878) as the lock.** The OS releases it the
    instant the process dies. No stale lock file. No ghost. And
    `stop.bat` uses `wmic` to kill only `node.exe` processes
-   whose command line contains `laptop-bridge.mjs` — it does
+   whose command line contains `laptop-bridge.mjs` - it does
    not touch your VS Code, your dev server, or anything else.
 
 3. **The supervisor's localhost control port was unauthenticated.**
    The old `bridge-supervisor.mjs` ran an HTTP server on
    `127.0.0.1:5490` with `POST /api/on`, `/api/off`,
-   `/api/restart`, `/api/exit` — no auth, no CSRF check. Any
+   `/api/restart`, `/api/exit` - no auth, no CSRF check. Any
    local process, or a drive-by webpage via a `text/plain`
    form POST, could shut your bridge down. The new version has
    no supervisor process and no control port. The keeper loop
@@ -126,21 +126,21 @@ Three reasons, all in the old code:
 
 ## File-by-file what changed
 
-### `laptop-bridge.mjs` (the worker) — 1 file does everything
+### `laptop-bridge.mjs` (the worker) - 1 file does everything
 - Boots the embedded Postgres (same as before).
 - Runs `prisma db push` (same as before).
 - Runs the poll loop against Render (same as before, but the
   token is now sent in BOTH the `x-internal-token` header AND
   the `?token=` query, so it works against the old Render code
-  AND the patched Render code — backwards compat during the
+  AND the patched Render code - backwards compat during the
   swap).
 - Serves a status page on `http://localhost:7878` (NEW).
-- Uses the status port as the single-instance lock (NEW —
+- Uses the status port as the single-instance lock (NEW -
   replaces the stale `bridge.lock`).
 - Storage path-traversal guard is FIXED: it checks that the
   resolved path is under `STORAGE_DIR/<bucket>` for a bucket in
   the allowlist. The old check let `bucket = "../.."` escape.
-- Storage put has a 50 MB hard cap (NEW — old version had no
+- Storage put has a 50 MB hard cap (NEW - old version had no
   cap, disk-exhaustion DoS was trivial).
 - `.env` parser strips inline `#` comments (OLD version baked
   `INTERNAL_TOKEN=abc123 # note` with the trailing comment
@@ -157,7 +157,7 @@ Three reasons, all in the old code:
   Startup folder. No admin needed. No localhost control port
   to attack. The task has `RestartCount 999` +
   `RestartInterval 1 minute` so the bridge restarts itself
-  within 1 minute of a crash — same effect as the old
+  within 1 minute of a crash - same effect as the old
   `run-bridge-forever.bat` keeper loop, but inside the task
   scheduler, not as a separate `.bat` you have to manage.
 - Removes the old `.vbs` from the Startup folder if it finds
@@ -173,7 +173,7 @@ Three reasons, all in the old code:
   a `TABLES` shortcut, and a `RESET` command that replaces the
   old `reset-local-db.bat`. The old `local-sql.mjs` had a HELP
   text that literally coached you toward
-  `UPDATE users SET admin_role = 'top_admin'` — a privilege-
+  `UPDATE users SET admin_role = 'top_admin'` - a privilege-
   escalation tutorial in the source tree. The new one does
   not.
 
@@ -184,7 +184,7 @@ Three reasons, all in the old code:
   old laptop still sending it in the URL). Either way, an unset
   `INTERNAL_TOKEN` fails closed.
 - `enqueue()` rejects `storage.put` jobs whose `bucket` is not
-  in the allowlist (defense in depth — the laptop also rejects).
+  in the allowlist (defense in depth - the laptop also rejects).
 - `/__bridge/status` stays unauthenticated (it carries no
   secrets).
 
@@ -208,18 +208,18 @@ Three reasons, all in the old code:
 These are real bugs from the full audit but they need bigger
 changes; I did not want to ship a half-done patch:
 
-1. **The Welu Lua interpreter sandbox** — writable `_G`, no
+1. **The Welu Lua interpreter sandbox** - writable `_G`, no
    parser depth cap (stack overflow), no wall-clock check inside
    native loop functions (`string.find` exponential backtracking
    runs unbounded). Needs a real sandbox (isolated-vm) or a
    manual review gate on world-authority scripts.
-2. **The BTS room's `NaN`/`Infinity` position handling** —
+2. **The BTS room's `NaN`/`Infinity` position handling** -
    `src/gamehost/bts-rooms.ts:281-291` accepts any client
    number. A single `NaN` pstate makes a player immune to
    tornado/zombie/meteorite damage and breaks disaster logic for
    everyone in the room. Add `Number.isFinite` + range clamps
    at the host boundary.
-3. **The world-runtime worker's `studioState` validation** —
+3. **The world-runtime worker's `studioState` validation** -
    the worker accepts any `studioState` object with
    `Array.isArray(objects)`. A 100k-part world OOMs the worker.
    Validate max parts / max joints / finite numeric fields

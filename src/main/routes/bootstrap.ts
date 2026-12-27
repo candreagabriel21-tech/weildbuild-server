@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════════════
-// WeildBuild MAIN SERVER — /api/bootstrap  (v1.11.1 LATENCY FIX)
+// WeildBuild MAIN SERVER - /api/bootstrap  (v1.11.1 LATENCY FIX)
 // ════════════════════════════════════════════════════════════════════
 // One endpoint that returns everything the client needs on boot:
 //   • version gate (was: GET /version)
@@ -47,7 +47,7 @@ import { extractToken } from "../middleware";
 export const bootstrapRouter = Router();
 
 // Local copy of withTimeout (the one in main/index.ts is not exported).
-// Used so a slow settings read can't stall the whole bootstrap — the
+// Used so a slow settings read can't stall the whole bootstrap - the
 // version gate has an env fallback, identical to GET /version.
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -59,7 +59,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 // GET /api/bootstrap
-// Optional query: ?username=<name> — pre-fetch that user's notifications.
+// Optional query: ?username=<name> - pre-fetch that user's notifications.
 // If absent and the session is valid, notifications for the session user
 // are fetched. If unauthenticated, notifications is [].
 bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
@@ -99,7 +99,7 @@ bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
         if (fullUser) user = stripSensitiveFields(fullUser);
       }
     } catch {
-      // Bad token / DB error — treat as logged out, do not 401.
+      // Bad token / DB error - treat as logged out, do not 401.
       username = null; user = null;
     }
   }

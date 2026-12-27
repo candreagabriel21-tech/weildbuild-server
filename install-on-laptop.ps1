@@ -1,18 +1,18 @@
 # ═══════════════════════════════════════════════════════════
-# WeildBuild Bridge — laptop setup (Windows 10/11, PowerShell 5.1+)
+# WeildBuild Bridge - laptop setup (Windows 10/11, PowerShell 5.1+)
 # ═══════════════════════════════════════════════════════════
 # HOW TO RUN:  double-click  install.bat  in this same folder.
 #
 # What it does (4 steps, no admin anywhere):
-#   1. install Node.js (via winget) if missing — the ONLY install
+#   1. install Node.js (via winget) if missing - the ONLY install
 #   2. npm install inside the server folder (also fetches the
-#      embedded Postgres binaries — they are npm packages)
+#      embedded Postgres binaries - they are npm packages)
 #   3. write .env (RENDER_URL, INTERNAL_TOKEN, STORAGE_DIR and the
 #      local Postgres settings; keeps an existing PG_PASSWORD)
 #   4. create a logon auto-start scheduled task (user-scope, no
 #      admin) that launches the bridge at every logon. The
 #      watchdog is INSIDE the node process, not a separate .bat
-#      loop — so there is no `run-bridge-forever.bat` and no
+#      loop - so there is no `run-bridge-forever.bat` and no
 #      "ghost" keeper process. Crash-restart is handled by the
 #      node process's own supervisor loop.
 #   5. start the bridge now (hidden, by the scheduled task)
@@ -200,7 +200,7 @@ DATABASE_URL=postgresql://postgres:$pgPassword@127.0.0.1:$pgPort/weildbuild
      - is the laptop's poll loop alive?
      - is the local database up?
      - does Render see this laptop? (connected: true/false)
-   If Render says "connected:false", wait 30s and refresh —
+   If Render says "connected:false", wait 30s and refresh -
    the laptop just hasn't polled yet. If it stays false, your
    INTERNAL_TOKEN in .env does not match Render's.
  * Stop it:   double-click  stop.bat

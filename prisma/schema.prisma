@@ -156,6 +156,11 @@ model Notification {
   // it; every other notification keeps it empty.
   category  String   @default("")
   message   String   @default("")
+  // v1.2.2: game invites persist the game they point at, so the inbox
+  // copy can show a working Join button (the realtime pop-up always
+  // carried these; now the saved row does too).
+  gameId    String   @default("")
+  instanceId String  @default("")
   fromUser  String   @default("") @map("from_user")
   read      Boolean  @default(false)
   timestamp DateTime @default(now())

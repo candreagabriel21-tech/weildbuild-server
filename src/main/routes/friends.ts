@@ -273,8 +273,14 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
       const game = await getGame(body.gameId);
       const gameName = game?.name || (body.gameId.startsWith("preadded-") ? "a game" : null);
       if (!gameName) return res.status(404).json({ error: "Game not found." });
+      // v1.2.2: persist WHICH game (and session) the invite points at. The
+      // recipient's inbox row then shows a Join button that lands in the
+      // inviter's actual session instead of a random room of that game.
+      const instanceId = typeof body.instanceId === "string" ? body.instanceId.slice(0, 64) : "";
       await createNotification(body.to, "game_invite", `${sessionUser} invited you to play "${gameName}".`, sessionUser, {
         title: `${sessionUser} invited you to play!`,
+        gameId: String(body.gameId).slice(0, 64),
+        instanceId,
       });
       return res.json({ success: true });
     }

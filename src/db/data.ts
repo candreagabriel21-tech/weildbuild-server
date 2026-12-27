@@ -347,7 +347,7 @@ export async function createNotification(
   type: string,
   message: string,
   from?: string,
-  options?: { title?: string; maxLen?: number; category?: string }
+  options?: { title?: string; maxLen?: number; category?: string; gameId?: string; instanceId?: string }
 ) {
   if (isGuestName(username)) return null; // guests have no inbox
   const id = randomBytes(6).toString("hex");
@@ -358,10 +358,16 @@ export async function createNotification(
   // v1.9.3: announcements also carry the category (the "type" the admin
   // picked when sending: WeildBuild Update, Notice, custom text, ...).
   const category = sanitizeString(options?.category || "", 40);
+  // v1.2.2: game invites carry the game (and the exact session) they
+  // point at, so the inbox row can offer a working Join button.
+  const gameId = sanitizeString(options?.gameId || "", 64);
+  const instanceId = sanitizeString(options?.instanceId || "", 64);
   const notification = {
     id, username, type,
     title,
     category,
+    gameId,
+    instanceId,
     message: sanitizeString(message, maxLen),
     fromUser: from || "",
     read: false,
@@ -376,6 +382,8 @@ export async function createNotification(
     id, username, type,
     title,
     category,
+    gameId,
+    instanceId,
     message: notification.message,
     from: notification.fromUser,
     read: false,
@@ -393,6 +401,9 @@ export async function getNotifications(username: string) {
       id: n.id, username: n.username, type: n.type,
       title: (n as any).title || "",
       category: (n as any).category || "",
+      // v1.2.2: invite rows carry the game + session they point at.
+      gameId: (n as any).gameId || "",
+      instanceId: (n as any).instanceId || "",
       message: n.message,
       from: n.fromUser || "", read: n.read,
       timestamp: n.timestamp instanceof Date ? n.timestamp.toISOString() : n.timestamp,

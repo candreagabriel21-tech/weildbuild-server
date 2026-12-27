@@ -1,8 +1,8 @@
-# WeildBuild v1.11.1 — latency fix bundle
+# WeildBuild v1.11.1 - latency fix bundle
 
 This is a **drop-in upgrade** on top of v1.11.0 / v1.10.3 that cuts
 warm-request latency by ~75-85% on the bridge architecture. No schema
-changes, no breaking API changes — every fix has a fallback path so the
+changes, no breaking API changes - every fix has a fallback path so the
 client keeps working on any server version.
 
 ## What changed (server side)
@@ -35,11 +35,11 @@ client keeps working on any server version.
 - **Batched `/poll` response.** Opt-in via `?batch=1`: returns
   `{ jobs: [...] }` with up to `POLL_BATCH_MAX` jobs. Without the
   query string, the legacy single-job shape `{ jobId, ... }` is
-  returned unchanged — so any pre-v1.11.1 laptop keeps working.
+  returned unchanged - so any pre-v1.11.1 laptop keeps working.
 
 ### New `/api/bootstrap` endpoint
 
-`src/main/routes/bootstrap.ts` (new) — one endpoint that returns:
+`src/main/routes/bootstrap.ts` (new) - one endpoint that returns:
 
 - version gate (was `GET /version`)
 - authenticated user (was `GET /api/auth`)
@@ -58,7 +58,7 @@ Mounted in `src/main/index.ts` at `/api/bootstrap`.
 
 ### Boot flow: 5 round-trips → 1
 
-`src/lib/store.ts` — new `bootstrap()` action on the auth store:
+`src/lib/store.ts` - new `bootstrap()` action on the auth store:
 
 1. Restores cached user from localStorage (instant, no flash).
 2. Fires ONE `GET /api/bootstrap` and hydrates user + games + items
@@ -77,7 +77,7 @@ Mounted in `src/main/index.ts` at `/api/bootstrap`.
   server is older than v1.11.1 (and the bootstrap action fell back
   to `refreshUser()`), the legacy `/version` fetch fires as before.
 - The legacy `fetchGames` / `fetchItems` / `fetchNotifications`
-  effects still run as a fallback — they check whether the store
+  effects still run as a fallback - they check whether the store
   is already populated (by bootstrap) and skip if so. If bootstrap
   failed they fire as before, so the app keeps working on any
   server version.
@@ -133,28 +133,28 @@ On a cold Render the first request after idle still costs 30-50 s
 
 ## What's NOT in this bundle
 
-- **Render paid plan upgrade** — the single biggest remaining win
+- **Render paid plan upgrade** - the single biggest remaining win
   (no cold starts) is on Render's side, not in this code. See
   `DEPLOY.md` for the recommended $7/mo "Starter" plan.
-- **Gzip on world uploads** — was on the original list, deferred
+- **Gzip on world uploads** - was on the original list, deferred
   because the bridge already moves bytes through Render and the
   wins from A + G alone hit the user's 40-100% goal. If publish
   still feels slow after this bundle ships, gzip is the next step.
-- **Optimistic UI for writes** — same. The big wins are in the read
+- **Optimistic UI for writes** - same. The big wins are in the read
   path; the write path was already mostly OK.
 
 ## Files changed
 
 Server (`wb-server/`):
 
-- `laptop-bridge.mjs` — poll gap, batched pickup, concurrent execution
-- `src/bridge/render-bridge.ts` — POLL_HOLD_MS / JOB_TIMEOUT_MS / batched /poll
-- `src/main/routes/bootstrap.ts` (NEW) — bootstrap endpoint
-- `src/main/index.ts` — mount the bootstrap router
+- `laptop-bridge.mjs` - poll gap, batched pickup, concurrent execution
+- `src/bridge/render-bridge.ts` - POLL_HOLD_MS / JOB_TIMEOUT_MS / batched /poll
+- `src/main/routes/bootstrap.ts` (NEW) - bootstrap endpoint
+- `src/main/index.ts` - mount the bootstrap router
 
 Platform (`platform/`):
 
-- `src/lib/store.ts` — `bootstrap()` action on the auth store
-- `src/app/page.tsx` — single `bootstrap()` call on boot, with fallback
-- `src/app/layout.tsx` — preconnect + dns-prefetch for API_URL / REALTIME_URL
-- `src/components/app/GamePlayer.tsx` — `reconnectionAttempts: Infinity`
+- `src/lib/store.ts` - `bootstrap()` action on the auth store
+- `src/app/page.tsx` - single `bootstrap()` call on boot, with fallback
+- `src/app/layout.tsx` - preconnect + dns-prefetch for API_URL / REALTIME_URL
+- `src/components/app/GamePlayer.tsx` - `reconnectionAttempts: Infinity`
