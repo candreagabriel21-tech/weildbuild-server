@@ -179,6 +179,19 @@ type StateSender = (report: PlayerStateReport) => void;
 type ClickSender = (partId: string) => void;
 
 let clickSender: ClickSender | null = null;
+let killSelfSender: (() => void) | null = null;
+
+/** Installed by GamePlayer: asks the server to kill this player. */
+export function setKillSelfSender(sender: (() => void) | null): void {
+  killSelfSender = sender;
+}
+
+/** Reset Character. False when there is no server session to ask. */
+export function requestKillSelf(): boolean {
+  if (!killSelfSender) return false;
+  killSelfSender();
+  return true;
+}
 
 /** Installed by GamePlayer: routes on_click rule requests to the authority. */
 export function setClickSender(sender: ClickSender | null): void {
@@ -239,7 +252,7 @@ export function reportPlayerState(report: PlayerStateReport): void {
   // small early in a process - 0 must not look like a fresh send).
   if (lastReportSentAt !== 0) {
     const sinceLast = now - lastReportSentAt;
-    if (sinceLast < 1000 / PLAYER_REPORT_HZ - 2) return; // over the 20 Hz cap
+    if (sinceLast < 1000 / PLAYER_REPORT_HZ - 2) return; // over the 40 Hz cap
     // Has anything changed since the last sent report? If not, only send
     // the slow keepalive.
     const changed =
@@ -331,6 +344,7 @@ export function pushSnapshot(data: {
 /** Reset everything (session start/end). */
 export function resetNetcodeBridge(): void {
   stateSender = null;
+  killSelfSender = null;
   selfCorrection = null;
   partCorrections = [];
   fxQueue = [];

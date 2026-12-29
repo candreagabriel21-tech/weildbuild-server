@@ -542,6 +542,14 @@ class BtsRoom {
     }
   }
 
+  /** Reset Character. Works even during spawn invincibility. */
+  killSelf(socketId: string): void {
+    const p = this.players.get(socketId);
+    if (!p || !p.alive) return;
+    p.invincibleFor = 0;
+    this.damage(p, p.hp);
+  }
+
   private tickDisaster(dt: number): void {
     const id = this.disasterId;
     if (!id) return;
@@ -839,6 +847,10 @@ export class BtsRoomManager {
 
   pstate(instanceId: string, socketId: string, p: { x: number; y: number; z: number; yaw: number; walking: boolean; jumping: boolean; sprint: boolean }): void {
     this.rooms.get(instanceId)?.room.pstate(socketId, p);
+  }
+
+  killSelf(instanceId: string, socketId: string): void {
+    this.rooms.get(instanceId)?.room.killSelf(socketId);
   }
 
   action(instanceId: string, socketId: string, payload: Record<string, unknown>): void {

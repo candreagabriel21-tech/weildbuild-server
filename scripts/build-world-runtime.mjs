@@ -67,3 +67,15 @@ if (!result || (result.errors && result.errors.length > 0)) {
   process.exit(1);
 }
 console.log(`✓ world-runtime bundle -> ${outFile}`);
+
+// ── Step 3: the script sandbox (game scripts only ever run in this worker) ──
+await build({
+  entryPoints: [join(serverRoot, "engine", "welu", "sandbox", "node-worker.ts")],
+  bundle: true,
+  platform: "node",
+  target: "node18",
+  format: "cjs",
+  outfile: join(serverRoot, "dist", "gamehost", "script-sandbox.bundle.js"),
+  logLevel: "info",
+  allowOverwrite: true,
+});

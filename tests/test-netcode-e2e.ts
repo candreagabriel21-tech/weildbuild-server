@@ -272,6 +272,16 @@ async function main() {
     assert.ok(Math.abs(axAfterMove - axAfter) < 50, `game:move ignored (x ${axAfter.toFixed(1)} -> ${axAfterMove.toFixed(1)})`);
     console.log('✓ legacy game:move (client-claimed position) rejected by the authority');
 
+    // Reset Character: kill.self kills the sender only, even if the payload names someone else.
+    const entry = (m: any, name: string) => (m.players || []).find((p: any) => p.username === name);
+    bob.emit('kill.self', { instanceId, username: 'Alice', socketId: alice.id });
+    const died: any = await waitEvent(alice, 'game:state', (m: any) => entry(m, 'Bob')?.dying === true, 8000);
+    assert.equal(entry(died, 'Bob').hp, 0);
+    assert.ok(!entry(died, 'Alice')?.dying, 'Alice must not die');
+    const back: any = await waitEvent(alice, 'game:state', (m: any) => entry(m, 'Bob')?.dying === false, 10000);
+    assert.equal(entry(back, 'Bob').hp, 100);
+    console.log('✓ kill.self: sender dies and respawns, nobody else affected');
+
     // ── 12. Leave: player leaves the sim and the roster ──
     bob.emit('game:leave', { instanceId });
     const left = await waitEvent(alice, 'game:playerLeft', (m: any) => m.username === 'Bob', 8000).catch(() => null);

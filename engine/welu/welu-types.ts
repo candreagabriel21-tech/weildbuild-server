@@ -18,11 +18,11 @@ export function createWeluScript(name?: string): WeluScript {
     id: `welu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     name: name || 'Script',
     code: [
-      '-- WeLua script (Lua)',
+      '-- WeLua 2 script',
       '-- This runs when the game starts.',
       '',
-      'welu.onStart(function()',
-      '  welu.print("Hello from WeLua!")',
+      'wb.onStart(function()',
+      '  wb.message("Hello from WeLua 2!", 3)',
       'end)',
       '',
     ].join('\n'),
@@ -40,6 +40,15 @@ export interface WeluApiEntry {
 }
 
 export const WELU_API_REFERENCE: WeluApiEntry[] = [
+  { group: 'events', signature: 'wb.input.keys.w / .px / .py / .down', description: 'Keys held and mouse position, on the player’s own screen.' },
+  { group: 'util', signature: 'wb.save(name, value) / wb.load(name)', description: 'Remember text, numbers or true/false for this player in this game.' },
+  { group: 'world', signature: 'wb.* (everything welu.* does)', description: 'wb is the new name. Every part, player and event call below also works as wb.something.' },
+  { group: 'parts', signature: 'wb.box(parent, w, h, d, color, x, y, z)', description: 'Decoration: a box with no collision. Use wb.create for solid parts.' },
+  { group: 'parts', signature: 'wb.mesh(parent, wb.geo(kind, numbers), wb.mat(color), x, y, z)', description: 'Custom shapes: box, cyl, sphere, torus, dodeca, icosa, plane, lathe, extrude, tris.' },
+  { group: 'parts', signature: 'node:pos / :rot / :size / :show / :setParent / :remove', description: 'Move or change a decoration (rotation in radians).' },
+  { group: 'events', signature: 'wb.onUpdate(fn(dt, time))', description: 'Run fn every frame.' },
+  { group: 'world', signature: 'wb.hud.text / button / bar / panel / image(id, {..})', description: 'Screen UI. Listen with wb.on("click:id", fn).' },
+  { group: 'util', signature: 'use("name")', description: 'Load a library (character, nature, fx, clouds) or a game script with that name.' },
   // events
   { group: 'events', signature: 'welu.onStart(fn)', description: 'Run fn once when the game starts.' },
   { group: 'events', signature: 'welu.onTick(fn(dt))', description: 'Run fn every frame with the delta time (seconds).' },
@@ -90,7 +99,7 @@ export const WELU_API_REFERENCE: WeluApiEntry[] = [
   { group: 'world', signature: 'welu.explode(v, radius, pressure)', description: 'Explosion at {x,y,z} (defaults: radius 4, pressure 500000).' },
   { group: 'world', signature: 'welu.gravity', description: 'Read or write world gravity (default -35).' },
   { group: 'world', signature: 'welu.timeOfDay', description: 'Read or write the clock (0-24 hours; 12 = noon).' },
-  { group: 'world', signature: 'welu.weather', description: 'Read or write the weather: "clear", "cloudy", "rain", "snow".' },
+  { group: 'world', signature: 'welu.weather', description: 'Read or write the weather: "clear", "rain", "snow".' },
   { group: 'world', signature: 'welu.camera.setPosition(v) / .setYaw(deg) / .setPitch(deg) / .release()', description: 'Cutscene camera: jump the camera to a position / yaw / pitch. welu.camera.release() gives control back to the player.' },
   { group: 'world', signature: 'welu.sound(name, volume)', description: 'Play a sound: click, pop, boom, whoosh, chime, alert.' },
   { group: 'world', signature: 'welu.message(text, duration, color)', description: 'Show a message on every player\'s screen.' },
@@ -119,10 +128,24 @@ export const WELU_API_REFERENCE: WeluApiEntry[] = [
 /** A ready-to-paste example shown in the editor's WeLua tab. */
 export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
+    title: 'Trees, rocks and a guard',
+    code: [
+      '-- A game script: decoration built with WeLua 2',
+      'local nature, character = use("nature"), use("character")',
+      'for i = 0, 7 do',
+      '  local a = i / 8 * math.pi * 2',
+      '  nature.tree(nil, math.cos(a) * 20, math.sin(a) * 20, i % 4, 1)',
+      '  nature.rock(nil, math.cos(a + 0.3) * 14, 0.5, math.sin(a + 0.3) * 14, 0.8)',
+      'end',
+      'local guard = character.new(nil)',
+      'guard.g:pos(6, 0.5, 0)',
+      'wb.onUpdate(function(dt, t) guard.head:rot(0, math.sin(t), 0) end)',
+    ].join('\n'),
+  },
+  {
     title: 'Disappearing bridge',
     code: [
-      '-- Put this on a part: it vanishes 1s after being stepped on,',
-      '-- and comes back 5s later.',
+      '-- Place this on a part to make it vanish for 1 second when you touch it, after which it comes back 5 seconds later!',
       'welu.onTouch(function(other, isPlayer)',
       '  if not isPlayer then return end',
       '  local me = welu.this()',
@@ -138,7 +161,7 @@ export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
     title: 'Gold pickup',
     code: [
-      '-- Put this on a golden part: picking it up gives a point.',
+      '-- Put this on a golden part to make picking it up give a point!',
       'welu.onTouch(function(other, isPlayer)',
       '  if not isPlayer then return end',
       '  local score = (welu.getVar("score") or 0) + 1',
@@ -152,10 +175,11 @@ export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
     title: 'Magic sword',
     code: [
-      '-- Game script: using the "Sword" item swings the arm and',
-      '-- launches every visible part named "Target" upward. Unanchor',
-      "-- your targets first (anchored parts can't move). Add when_used",
-      "-- rules on the sword's parts if you want it to deal damage too.",
+      '-- This is a game script!!!',
+      '-- Using the "Sword" item swings the arm and makes any part',
+      '-- named "Target" launch up. Unanchor your targets first ',
+      "-- (anchored parts can't move). Add when_used rules on the sword's ",
+      "-- parts if you want it to deal damage too.",
       'welu.onItemUsed(function(itemName)',
       '  if itemName ~= "Sword" then return end',
       '  local hits = welu.findAll("Target")',
@@ -170,8 +194,9 @@ export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
     title: 'Day/night + weather controller',
     code: [
-      '-- Game script: a slow day cycle and rain at dusk. Runs on the',
-      '-- host in multiplayer - everyone sees the same sky.',
+      '-- This is a game script!!!',
+      '-- Makes the sky have a day/night cycle. ',
+      '-- You can do the same thing in game Proprieties (deselect all parts)',
       'welu.onStart(function()',
       '  welu.timeOfDay = 8',
       '  while true do',
@@ -188,7 +213,8 @@ export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
     title: 'Tower of blocks',
     code: [
-      '-- Game script: build a colorful tower at spawn.',
+      '-- This is a game script.. but works on parts too?',
+      '-- This script makes a colorful tower at spawn.',
       'welu.onStart(function()',
       '  local colors = {"#ff4444", "#ffcc00", "#44dd44", "#4a90d9", "#aa66ff"}',
       '  for i = 1, 10 do',
@@ -209,8 +235,9 @@ export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
     title: 'Zombie waves',
     code: [
-      '-- Game script: a wave of 5 zombies every 20s. They chase the',
-      '-- player and hurt them on contact (10 damage, 1s cooldown).',
+      '-- This is a game script!',
+      '-- Spawns some "zombies" (green cubes) every 20 seconds.',
+      '-- They chase the player and hurt them on contact.',
       '-- The previous wave despawns when the next one spawns.',
       'local zombies = {}',
       'local hits = {}',
@@ -249,8 +276,8 @@ export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
     title: 'Camera cutscene',
     code: [
-      '-- Game script: hold a cinematic angle on the spawn for 5s,',
-      '-- then give the camera back to the player.',
+      '-- Game script. Somehow runs. ',
+      '-- Hold the camera at an angle for 5s, then resets it back to player.',
       'welu.onStart(function()',
       '  welu.camera.setPosition({x = 0, y = 30, z = 40})',
       '  welu.camera.setPitch(-30)',
@@ -262,9 +289,11 @@ export const WELU_EXAMPLES: Array<{ title: string; code: string }> = [
   {
     title: 'Countdown clock',
     code: [
-      '-- Game script: one-shot and repeating timers drive a Sign named',
-      '-- "Status". welu.after runs once, welu.every repeats. The Sign is',
-      '-- created for you if the world does not have one yet.',
+      '-- Game script!!',
+      '-- Make a sign count seconds passed.',
+      '-- For more context: Repeating timers drive a Sign named "Status".',
+      '-- welu.after runs once and welu.every repeats. ',
+      "-- The sign is created for you if the world doesn't have one yet.",
       'welu.onStart(function()',
       '  local n = 0',
       '  if not welu.find("Status") then',

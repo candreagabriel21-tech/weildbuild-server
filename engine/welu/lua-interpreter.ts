@@ -33,6 +33,15 @@ export interface LuaFunction {
   name?: string;
 }
 
+/** Hard limits: one script must not be able to exhaust the tab's memory. */
+export const LUA_MAX_STRING = 1_000_000;
+export const LUA_MAX_TABLE = 250_000;
+export const LUA_MAX_RANGE = 10_000;
+function capped(s: string): string {
+  if (s.length > LUA_MAX_STRING) throw new LuaError('resulting string too large');
+  return s;
+}
+
 export class LuaTable {
   map = new Map<LuaValue, LuaValue>();
   metatable: LuaTable | null = null;
@@ -47,7 +56,10 @@ export class LuaTable {
     if (value === null) {
       if (this.map.delete(k)) this.keysCache = null;
     } else {
-      if (!this.map.has(k)) this.keysCache = null;
+      if (!this.map.has(k)) {
+        if (this.map.size >= LUA_MAX_TABLE) throw new LuaError('table too large');
+        this.keysCache = null;
+      }
       this.map.set(k, value);
     }
   }
@@ -476,13 +488,7 @@ export class LuaInterpreter {
         return a - Math.floor(a / b) * b; // Lua: modulo follows the divisor's sign
       }
       case '^': return Math.pow(this.toNumber(left), this.toNumber(right));
-      case '..': {
-        const a = this.concat(left, expr.line);
-        const b = this.concat(right, expr.line);
-        // A script must not be able to eat the server's memory.
-        if (a.length + b.length > 1_000_000) throw new LuaError('resulting string too large', expr.line);
-        return a + b;
-      }
+      case '..': return capped(this.concat(left, expr.line) + this.concat(right, expr.line));
       case '==': return this.equals(left, right);
       case '~=': return !this.equals(left, right);
       case '<': case '<=': case '>': case '>=': {
@@ -835,6 +841,7 @@ function unpackImpl(ip: LuaInterpreter, args: LuaValue[]): LuaValue[] {
   const i = args.length > 1 ? ip.toNumber(args[1]) : 1;
   const j = args.length > 2 ? ip.toNumber(args[2]) : t.length();
   const out: LuaValue[] = [];
+  if (!(j - i < LUA_MAX_RANGE)) throw new LuaError('too many results to unpack');
   for (let k = i; k <= j; k++) out.push(t.get(k));
   return out;
 }
@@ -1118,7 +1125,14 @@ function installStdlib(interp: LuaInterpreter): void {
     const i = args.length > 2 && args[1] !== null ? Math.trunc(ip.toNumber(args[2])) : 1;
     const j = args.length > 3 ? Math.trunc(ip.toNumber(args[3])) : t.length();
     const parts: string[] = [];
-    for (let k = i; k <= j; k++) parts.push(ip.concat(t.get(k)));
+    if (j - i > LUA_MAX_TABLE) throw new LuaError('range too large');
+    let size = 0;
+    for (let k = i; k <= j; k++) {
+      const piece = ip.concat(t.get(k));
+      size += piece.length + sep.length;
+      if (size > LUA_MAX_STRING) throw new LuaError('resulting string too large');
+      parts.push(piece);
+    }
     return parts.join(sep);
   }));
   table.set('unpack', native(unpackImpl));
@@ -1490,7 +1504,7 @@ function installStringLib(interp: LuaInterpreter, G: LuaTable): void {
     const n = Math.trunc(argNumber(ip, args, 1));
     const sep = args.length > 2 ? argString(ip, args, 2) : '';
     if (n <= 0) return '';
-    if (s.length * n > 1_000_000) throw new LuaError('resulting string too large');
+    if (n > LUA_MAX_STRING || (s.length + sep.length) * n > LUA_MAX_STRING) throw new LuaError('resulting string too large');
     return Array(n).fill(s).join(sep);
   }));
   S.set('reverse', native((ip, args) => argString(ip, args, 0).split('').reverse().join('')));
@@ -1518,6 +1532,7 @@ function installStringLib(interp: LuaInterpreter, G: LuaTable): void {
       while ('-+ #0'.includes(fmt[i] ?? '')) { spec += fmt[i]; i++; }
       while (/[0-9]/.test(fmt[i] ?? '')) { spec += fmt[i]; i++; }
       if (fmt[i] === '.') { spec += '.'; i++; while (/[0-9]/.test(fmt[i] ?? '')) { spec += fmt[i]; i++; } }
+      capped(out);
       const conv = fmt[i];
       if (conv === undefined) throw new LuaError("invalid conversion '%' to 'format'", ip.currentLine);
       i++;
@@ -1527,11 +1542,11 @@ function installStringLib(interp: LuaInterpreter, G: LuaTable): void {
         let result = text;
         if (!widthMatch) return result;
         if (widthMatch[2] !== undefined && 'difeE'.includes(conv)) {
-          const precision = parseInt(widthMatch[2], 10);
+          const precision = Math.min(parseInt(widthMatch[2], 10), 99);
           if (conv === 'd' || conv === 'i') result = String(Math.trunc(Number(result)));
           else result = Number(result).toFixed(precision);
         }
-        const width = parseInt(widthMatch[1], 10);
+        const width = Math.min(parseInt(widthMatch[1], 10) || 0, 200);
         if (result.length < width) {
           const zeroPad = spec.includes('0') && !spec.includes('-') && 'difeExXo'.includes(conv);
           result = spec.includes('-')
@@ -1638,6 +1653,7 @@ function installStringLib(interp: LuaInterpreter, G: LuaTable): void {
     // (Lua 5.4's empty-match rule), otherwise one source char is copied.
     let lastMatchEnd = -1;
     while (count < maxN) {
+      capped(out);
       const ms = new MatchState(s, pat);
       const m = runMatch(ms, pos);
       if (m && m.end > m.start) {
@@ -1660,7 +1676,7 @@ function installStringLib(interp: LuaInterpreter, G: LuaTable): void {
       }
     }
     out += s.slice(Math.min(pos, s.length));
-    return [out, count];
+    return [capped(out), count];
   } } as LuaFunction);
 }
 

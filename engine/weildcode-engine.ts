@@ -2361,7 +2361,8 @@ class WeildCodeEngine {
   /** Replace a whole-word token in an expression (regex-safe, no-throw). */
   private replaceWordToken(expr: string, word: string, value: string): string {
     try {
-      return expr.replace(new RegExp(`\\b${word}\\b`, 'g'), value);
+      const literal = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return expr.replace(new RegExp(`\\b${literal}\\b`, 'g'), value);
     } catch {
       return expr; // variable name with regex-special chars: leave as-is
     }

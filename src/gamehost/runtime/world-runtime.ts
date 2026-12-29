@@ -209,6 +209,22 @@ async function main(): Promise<void> {
   const { restoreStudioState } = await import('../../../engine/studio-project');
   const { weildCodeEngine } = await import('../../../engine/weildcode-engine');
   const { weluRuntime } = await import('../../../engine/welu/welu-runtime');
+  // Game scripts run in their own worker: no environment variables (secrets),
+  // capped memory, and every change goes through the gate on this side.
+  const { Worker: ScriptWorker } = await import('worker_threads');
+  const { join: joinPath } = await import('path');
+  weluRuntime.setSandboxFactory(() => {
+    const w = new ScriptWorker(joinPath(__dirname, 'script-sandbox.bundle.js'), {
+      env: {},
+      resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
+    });
+    return {
+      post: (m: unknown) => w.postMessage(m),
+      terminate: () => void w.terminate(),
+      onMessage: (h: (m: any) => void) => void w.on('message', h),
+      onError: (h: (e: unknown) => void) => { w.on('error', h); w.on('exit', (code) => { if (code !== 0) h(code); }); },
+    };
+  });
   const { PhysicsWorld } = await import('../../../engine/game-engine/physics');
 
   type StudioPart = import('../../../engine/studio-store').StudioPart;
@@ -736,6 +752,11 @@ async function main(): Promise<void> {
       // ─── v6.2.6: the 0.25 s client state report (THE player channel) ───
       const p = players.get(m.socketId);
       if (p) acceptReport(p, m);
+    } else if (m.t === 'killSelf' && typeof m.socketId === 'string') {
+      // Same path as any other death, so on_player_died rules fire and the
+      // player respawns. Does nothing if they are already dead.
+      const p = players.get(m.socketId);
+      if (p) killPlayer(p);
     } else if (m.t === 'input' && typeof m.socketId === 'string') {
       // v6.2.6 LEGACY: the old input-driven character simulation is SAVED
       // (world-runtime.legacy-player-sim.v625.ts.bak) and disabled - the

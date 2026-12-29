@@ -39,7 +39,7 @@ export const SERVER_SNAPSHOT_HZ = 30;
 /** How often each client reports its character state to the server
  * (Hz). v1.3 (user request: "upload the player's position as soon as
  * the player changes position, or every 0.05 seconds"): raised from
- * 4 Hz to 20 Hz (one report per 0.05 s at most). The reporter in
+ * 4 Hz to 40 Hz (one report per 0.025 s at most). The reporter in
  * netcode-bridge also sends IMMEDIATELY when the position/rotation
  * changed since the last report (still capped by this rate), and keeps
  * a slow 2 Hz keepalive when standing perfectly still. The owning

@@ -329,6 +329,14 @@ export class WorldSimManager {
     }
   }
 
+  /** Reset Character: kill the player who asked. */
+  killSelf(instanceId: string, socketId: string): void {
+    const sim = this.sims.get(instanceId);
+    if (sim && sim.ready && !sim.disposed) {
+      sim.worker.postMessage({ t: "killSelf", socketId });
+    }
+  }
+
   /** A chat message - the worker's rules engine fires on_chat_message. */
   chat(instanceId: string, username: string, message: string): void {
     const sim = this.sims.get(instanceId);

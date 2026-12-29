@@ -248,6 +248,14 @@ async function main() {
     assert.ok(bobSeesAlice, 'bob sees alice at her reported plot1 position');
     console.log('✓ player position relay (bob sees alice at 26.5, -26)');
 
+    // Reset Character in a Build to Survive room.
+    const entry = (m: any, name: string) => (m.players || []).find((p: any) => p.username === name);
+    bob.emit('kill.self', { instanceId, username: 'Alice' });
+    const died: any = await waitEvent(alice, 'game:state', (m: any) => entry(m, 'Bob')?.dying === true, 8000);
+    assert.ok(!entry(died, 'Alice')?.dying, 'Alice must not die');
+    await waitEvent(alice, 'game:state', (m: any) => entry(m, 'Bob')?.dying === false && entry(m, 'Bob')?.hp === 100, 10000);
+    console.log('✓ kill.self in Build to Survive: dies, then respawns');
+
     alice.emit('game:leave', { instanceId });
     bob.emit('game:leave', { instanceId });
     alice.disconnect();

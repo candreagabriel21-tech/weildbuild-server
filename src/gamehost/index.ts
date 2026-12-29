@@ -685,6 +685,18 @@ io.on("connection", (socket) => {
     worldSims.click(instance.id, partId, player?.username);
   });
 
+  // ── kill.self { instanceId } ── Reset Character.
+  // The target is always the sender's own socket, never a name from the
+  // payload, so a player cannot use this on anyone else.
+  socket.on("kill.self", (payload: unknown) => {
+    const p = asRecord(payload);
+    const instance = resolvePlayerInstance(socket.id, p.instanceId);
+    if (!instance || !instance.players.has(socket.id)) return;
+    socket.data.lastSeen = Date.now(); // duplicate guard liveness
+    if (isBtsGameId(instance.gameId)) btsRooms.killSelf(instance.id, socket.id);
+    else worldSims.killSelf(instance.id, socket.id);
+  });
+
   // ── game:itemused { instanceId, itemName } ──
   // pass 27.2: the held item only exists on the holder's screen, so item
   // use is a client-only event - relay it so the host's WeLua onItemUsed
