@@ -4,6 +4,47 @@
 import { validOp } from '../../welu2/protocol';
 
 const PARTS = ['Block', 'Sphere', 'Wedge', 'Cylinder', 'Spawn', 'Button', 'Sign', 'Panel'];
+// Everything below mirrors the host's own types (StudioPart, BodyMover, Joint,
+// PartEffect, PlayerEffect). A command that does not match one of these shapes
+// is refused instead of being handed to the game, so a script cannot put junk
+// fields into a saved game or crash the renderer / physics with wrong types.
+// When a part field is added to StudioPart, add it here as well.
+const PART_FIELDS = new Set([
+  'id', 'name', 'type', 'label', 'isScreenUi', 'screenRect', 'screenRotation', 'uiLayer', 'uiCorner',
+  'position', 'size', 'rotation', 'color', 'material', 'transparency', 'reflectance', 'anchored', 'canCollide',
+  'cameraCanLookThrough', 'canSelectViewport', 'friction', 'elasticity', 'density', 'children', 'parentId',
+  'bodyMovers', 'effects', 'isSpawnPoint', 'isBaseplate', 'spawnTeam', 'isCharacterPart', 'characterPartType',
+  'showInWorld', 'modifyColorToAvatar', 'modifySizeToAvatar', 'modifyFaceToAvatar', 'avatarItemKey',
+  'weluScripts', 'negated', 'preNegateColor', 'preNegateTransparency', 'objectVariables',
+]);
+const PART_ARRAYS = ['children', 'bodyMovers', 'effects', 'weluScripts'];
+const MOVERS = new Set(['BodyForce', 'BodyVelocity', 'BodyGyro', 'BodyPosition', 'BodyThrust', 'BodyAngularVelocity']);
+const JOINTS = new Set(['Weld', 'Motor', 'Snap', 'Glue', 'Rotate', 'Hinge', 'Rope']);
+const EFFECTS = new Set(['Fire', 'Smoke', 'Light']);
+const PLAYER_EFFECTS = new Set(['kill', 'heal', 'set_health', 'damage', 'teleport', 'set_speed', 'set_spawn', 'respawn', 'message']);
+const UNSAFE_NAMES = ['__proto__', 'constructor', 'prototype'];
+const record = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v);
+const opt = (v: any, check: (x: any) => boolean) => v === undefined || v === null || check(v);
+const known = (set: Set<string>) => (v: any) => typeof v === 'string' && set.has(v);
+const vecs = (o: any, keys: string[]) => keys.every((k) => opt(o[k], vec));
+const nums = (o: any, keys: string[], max = 1e6) => keys.every((k) => opt(o[k], (x) => num(x, max)));
+const strs = (o: any, keys: string[], len = 100) => keys.every((k) => opt(o[k], (x) => str(x, len)));
+const bools = (o: any, keys: string[]) => keys.every((k) => opt(o[k], bool));
+const mover = (m: any) => record(m) && known(MOVERS)(m.type) && opt(m.id, (x) => str(x, 80)) && bools(m, ['enabled'])
+  && vecs(m, ['force', 'velocity', 'maxForce', 'cframe', 'maxTorque', 'position', 'location', 'angularVelocity'])
+  && nums(m, ['P', 'D', 'duration', '_elapsed'], 1e6);
+const joint = (j: any) => record(j) && known(JOINTS)(j.type) && str(j.partAId, 80) && str(j.partBId, 80)
+  && opt(j.id, (x) => str(x, 80)) && bools(j, ['enabled']) && vecs(j, ['C0', 'C1'])
+  && nums(j, ['motorSpeed', 'motorMaxTorque', 'length'], 1e6);
+const effect = (e: any) => record(e) && known(EFFECTS)(e.type) && opt(e.id, (x) => str(x, 80)) && strs(e, ['color'], 40)
+  && bools(e, ['enabled']) && nums(e, ['size'], 10) && nums(e, ['brightness'], 10) && nums(e, ['range'], 60) && nums(e, ['opacity'], 1);
+const screenMessage = (m: any) => record(m) && str(m.message, 500) && opt(m.position, (x) => x === 'top' || x === 'bottom')
+  && strs(m, ['textColor', 'backgroundColor'], 60) && opt(m.fontStyle, (x) => ['normal', 'bold', 'italic', 'bold-italic'].includes(x))
+  && nums(m, ['fontSize'], 200) && nums(m, ['duration'], 600);
+const playerEffect = (e: any) => record(e) && known(PLAYER_EFFECTS)(e.kind)
+  && strs(e, ['username', 'targetName']) && opt(e.target, (x) => ['this', 'all', 'username'].includes(x))
+  && nums(e, ['value'], 1e9) && bools(e, ['relative']) && vecs(e, ['position', 'spawn']) && nums(e, ['speed'], 500)
+  && opt(e.message, screenMessage);
 const MAX_NEW_PARTS = 3000;
 const num = (v: unknown, max = 1e6) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max;
 const str = (v: unknown, max = 200) => typeof v === 'string' && v.length <= max;
@@ -55,33 +96,38 @@ export function createGate(deps: GateDeps) {
         if (!has(a) || !fields(b, FIELDS)) return false;
         st.updateObject(a, b); return true;
       case 'addObject': {
-        if (!a || !str(a.id, 80) || st.objects.has(a.id) || !PARTS.includes(a.type) || !vec(a.position) || !vec(a.size) || created >= MAX_NEW_PARTS) return false;
+        if (!record(a) || !str(a.id, 80) || st.objects.has(a.id) || !PARTS.includes(a.type) || !vec(a.position) || !vec(a.size) || created >= MAX_NEW_PARTS) return false;
+        // Only real part fields, and array-typed fields must be arrays (the
+        // renderer and physics read .length / .map on them). Block rules and
+        // WeildCode never travel through here (clonePart drops them).
+        if (Object.keys(a).some((k) => !PART_FIELDS.has(k))) return false;
+        if (PART_ARRAYS.some((k) => !opt(a[k], Array.isArray))) return false;
+        if (!opt(a.parentId, (x) => str(x, 80))) return false;
         // A clone may keep its scripts, but a script can never write NEW code into the game.
         if (a.weluScripts?.length) {
-          const known = new Set<string>();
-          st.objects.forEach((o: any) => (o.weluScripts ?? []).forEach((s: any) => known.add(s.code)));
-          if (!a.weluScripts.every((s: any) => known.has(s.code))) return false;
+          const codes = new Set<string>();
+          st.objects.forEach((o: any) => (o.weluScripts ?? []).forEach((s: any) => codes.add(s.code)));
+          if (!a.weluScripts.every((s: any) => codes.has(s.code))) return false;
         }
-        if ('weildScripts' in a && a.weildScripts?.length) return false;
         created++;
         st.addObject(a); return true;
       }
       case 'removeObject': if (!has(a)) return false; st.removeObject(a); return true;
-      case 'addEffect': if (!has(a) || !b || !str(b.type, 30)) return false; st.addEffect(a, b); return true;
-      case 'removeEffect': if (!has(a) || !str(b)) return false; st.removeEffect(a, b); return true;
-      case 'addBodyMover': if (!has(a) || !b) return false; st.addBodyMover(a, b); return true;
-      case 'addJoint': if (!a) return false; st.addJoint(a); return true;
+      case 'addEffect': if (!has(a) || !effect(b)) return false; st.addEffect(a, b); return true;
+      case 'removeEffect': if (!has(a) || !str(b, 80)) return false; st.removeEffect(a, b); return true;
+      case 'addBodyMover': if (!has(a) || !mover(b)) return false; st.addBodyMover(a, b); return true;
+      case 'addJoint': if (!joint(a) || !st.objects.has(a.partAId) || !st.objects.has(a.partBId)) return false; st.addJoint(a); return true;
       case 'breakJoints': if (!has(a)) return false; st.breakJoints(a); return true;
       case 'createExplosion': if (!vec(a) || !num(b, 200) || !num(c)) return false; st.createExplosion(a, b, c); return true;
       case 'addConsoleMessage': if (!['info', 'success', 'warn', 'error'].includes(a) || !str(b, 2000)) return false; st.addConsoleMessage(a, b); return true;
       case 'addScreenMessage': if (!a || !str(a.message, 500)) return false;
         st.addScreenMessage({ message: a.message, position: 'top', textColor: str(a.textColor, 40) ? a.textColor : '#ffffff', fontStyle: 'bold', fontSize: 20, backgroundColor: 'rgba(0,0,0,0.45)', duration: num(a.duration, 60) ? a.duration : 3 });
         return true;
-      case 'setGlobalVariable': if (!str(a, 100) || !(str(b, 2000) || num(b, 1e12) || bool(b))) return false; st.setGlobalVariable(a, b); return true;
+      case 'setGlobalVariable': if (!str(a, 100) || UNSAFE_NAMES.includes(a) || !(str(b, 2000) || num(b, 1e12) || bool(b))) return false; st.setGlobalVariable(a, b); return true;
       case 'setPhysicsSettings': if (!fields(a, { gravity: WORLD.gravity })) return false; st.setPhysicsSettings(a); return true;
       case 'setWorldSettings': if (!fields(a, WORLD)) return false; st.setWorldSettings(a); return true;
       case 'setPlayState': if (!fields(a, PLAY)) return false; st.setPlayState(a); return true;
-      case 'playerEffect': if (!a) return false; deps.playerEffect(a); return true;
+      case 'playerEffect': if (!playerEffect(a)) return false; deps.playerEffect(a); return true;
       case 'playSound': if (!str(a, 60) || !num(b, 1)) return false; deps.sound(a, b); return true;
       case 'give': if (!str(a, 100)) return false; deps.inventory()?.giveItemByName?.(a); return true;
       case 'remove': if (!str(a, 100)) return false; deps.inventory()?.removeItemByName?.(a); return true;
