@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "bridgeVersion": "1.2.3",
-  "generatedAt": "2026-12-29T22:23:35.600Z",
+  "bridgeVersion": "1.2.4",
+  "generatedAt": "2026-12-30T01:35:37.550Z",
   "files": [
     {
       "path": "DEPLOY.md",
@@ -385,8 +385,8 @@
     },
     {
       "path": "laptop-bridge.mjs",
-      "sha256": "88c59c070ea18e1237dbe0378fbdbf46d2b5fbf66f8528168b5cde67c97b4d62",
-      "bytes": 32696
+      "sha256": "527a6a4881a3307c11d6628d8a2bb7cfc4453d905b2f13c20c3dce4bbb429fd0",
+      "bytes": 34144
     },
     {
       "path": "local.bat",
@@ -395,12 +395,12 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "58ff53bf85d99c7f06ca791350aa29326b26e7f6dbf74a2ef504697947cfc69f",
+      "sha256": "bac6ac5e4c282e816b57ac762767b6fdbc2c3be448eb4403986fccff3f43d72a",
       "bytes": 89863
     },
     {
       "path": "package.json",
-      "sha256": "2834486e20d58b3abd56a17622f9bab10f840a93b1108a90d2a1481a5dc97c48",
+      "sha256": "37895e9a38e528a075101f522d2b3dfe71066f805da25b64b7fb01b02c31cd64",
       "bytes": 4140
     },
     {
@@ -445,8 +445,8 @@
     },
     {
       "path": "scripts/ci.sh",
-      "sha256": "a3b7ab2fa279e6acb61333d330cfb46b61784733bb88d95d6e0c4327e48ee68f",
-      "bytes": 1093
+      "sha256": "b170a0e657e8abf3c9f9df1cc3cdfc2410d388a59e97a6a025ffea989dd651e1",
+      "bytes": 1334
     },
     {
       "path": "scripts/local.mjs",
@@ -459,9 +459,19 @@
       "bytes": 7296
     },
     {
+      "path": "scripts/test-bridge-upgrade.mjs",
+      "sha256": "fe7a53399c3a108f89b881670097b9d48ec2d51f33ff32b68750aad963aa94f2",
+      "bytes": 4477
+    },
+    {
       "path": "scripts/updater-test.mjs",
       "sha256": "92bb022b3b800f7fac74ecbf4291ca0fdac42f51ba176d8ddbed6e46c8970784",
       "bytes": 7594
+    },
+    {
+      "path": "scripts/upgrade-probe.mjs",
+      "sha256": "9cbeb3ea40554226431caf8f2b33f8231e6f7c3b2df6c407316998d52abdc2ec",
+      "bytes": 850
     },
     {
       "path": "scripts/verify-world-runtime-bundle.mjs",

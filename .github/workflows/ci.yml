@@ -21,3 +21,22 @@ jobs:
           cache: npm
       - name: Build and test
         run: bash scripts/ci.sh
+
+  windows:
+    # The laptop bridge runs on Windows. This job reproduces the
+    # 2026-12-30 outage there (a stale Prisma client after a files-only
+    # update) and proves the bridge's boot regenerates the client.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Stale-client upgrade test (the laptop scenario)
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npx prisma generate
+          node scripts/test-bridge-upgrade.mjs

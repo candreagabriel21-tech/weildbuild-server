@@ -56,7 +56,7 @@ import { spawn, execSync } from "node:child_process";
 import { createRequire } from "node:module";
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
-const BRIDGE_VERSION = "1.2.3";
+const BRIDGE_VERSION = "1.2.4";
 const CAPS = ["tx", "gzip", "verify", "sha256"];
 
 // .env loader (no dotenv dependency)
@@ -318,6 +318,28 @@ function ensurePrismaClient() {
     try {
       if (fs.readFileSync(indexJs, "utf8").includes("did not initialize yet")) looksReal = false;
     } catch {}
+  }
+  // v1.2.4: a client generated from an OLDER schema also "looks real",
+  // but it rejects the current fields - on 2026-12-30 every announcement
+  // letter failed with "Unknown argument gameId" (the 1.2.2 invite
+  // fields), the journal on Render jammed behind the failed hand-offs
+  // and the whole site hung on a loading loop. The schema the client
+  // was generated from is therefore compared with the current one and
+  // the client is regenerated whenever they drifted apart. Whitespace
+  // is ignored: prisma reformats the copy it stores.
+  if (looksReal) {
+    try {
+      const squeeze = (s) => s.replace(/\s+/g, "");
+      const current = squeeze(fs.readFileSync(SCHEMA_FILE, "utf8"));
+      const generated = squeeze(fs.readFileSync(schemaCopy, "utf8"));
+      if (current !== generated) {
+        log("Prisma client was generated from an older schema - running prisma generate…");
+        runPrismaCmd("generate", 180_000);
+        log("Prisma client is current again");
+      }
+    } catch {
+      // The schema file itself is unreadable: syncSchema() reports that.
+    }
   }
   if (!looksReal) {
     log("Prisma client is missing or a placeholder - running prisma generate…");
@@ -770,4 +792,10 @@ async function runUpdater(trigger) {
   }
 }
 
-main();
+// Tests (scripts/test-bridge-upgrade.mjs) import this module with
+// WB_BRIDGE_NO_START=1: importing then has no side effects beyond the
+// unref'd status refresh timer, and the test can call the boot helpers
+// directly. Normal starts (start.bat) run main() as before.
+if (!process.env.WB_BRIDGE_NO_START) main();
+
+export { ensurePrismaClient, syncSchema };

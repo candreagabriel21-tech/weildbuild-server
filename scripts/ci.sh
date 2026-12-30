@@ -32,4 +32,9 @@ node scripts/stack.mjs up bridge
 node scripts/bridge-e2e-test.mjs
 node scripts/stack.mjs down bridge
 
+# The upgrade regression test: a stale Prisma client (the laptop after
+# a files-only update) must not survive the bridge's boot. Reproduces
+# the 2026-12-30 outage. See scripts/test-bridge-upgrade.mjs.
+node scripts/test-bridge-upgrade.mjs
+
 echo "--- CI: all server checks passed ---"
