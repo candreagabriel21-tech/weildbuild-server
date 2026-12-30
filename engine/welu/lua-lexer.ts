@@ -1,7 +1,5 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeLua - the WeildBuild scripting language (Lua dialect)
-// ─── Stage 1: the lexer ───
-// ═══════════════════════════════════════════════════════════════════
+// Stage 1: the lexer
 // WeLua is real Lua (5.4-flavoured) so players can code with actual
 // code. The implementation is a self-contained tree-walking interpreter
 // written as JS generator functions: any call can `yield` a suspend
@@ -134,11 +132,11 @@ export function tokenize(source: string): Token[] {
   while (i < n) {
     const c = source[i];
 
-    // ── whitespace ──
+    // whitespace
     if (c === '\n') { line++; i++; continue; }
     if (c === ' ' || c === '\t' || c === '\r' || c === '\v' || c === '\f') { i++; continue; }
 
-    // ── comments ──
+    // comments
     if (c === '-' && source[i + 1] === '-') {
       i += 2;
       // long comment --[[ ... ]]
@@ -163,7 +161,7 @@ export function tokenize(source: string): Token[] {
       continue;
     }
 
-    // ── long string [[...]] / [=[...]=] ──
+    // long string [[...]] / [=[...]=]
     if (c === '[' && (source[i + 1] === '[' || source[i + 1] === '=')) {
       let level = 0;
       let j = i + 1;
@@ -185,7 +183,7 @@ export function tokenize(source: string): Token[] {
       // else fall through: '[' operator
     }
 
-    // ── names / keywords ──
+    // names / keywords
     if (isNameStart(c)) {
       const startLine = line;
       let j = i;
@@ -196,7 +194,7 @@ export function tokenize(source: string): Token[] {
       continue;
     }
 
-    // ── numbers ──
+    // numbers
     if (isDigit(c) || (c === '.' && isDigit(source[i + 1]))) {
       const startLine = line;
       let j = i;
@@ -231,7 +229,7 @@ export function tokenize(source: string): Token[] {
       continue;
     }
 
-    // ── short strings ──
+    // short strings
     if (c === '"' || c === "'") {
       const startLine = line;
       const quote = c;
@@ -257,7 +255,7 @@ export function tokenize(source: string): Token[] {
       continue;
     }
 
-    // ── operators ──
+    // operators
     const op = OPERATORS.find((o) => source.startsWith(o, i));
     if (op) {
       pushToken('op', op, line);

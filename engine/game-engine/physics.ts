@@ -79,7 +79,7 @@ import type { TerrainHeightmap } from '../terrain-v2';
 import type { TreeInstance, TreeBlock } from '../terrain-v2';
 import { generateTreeBlocks } from '../terrain-v2';
 
-// ─── Constants ───
+// Constants
 
 // v13.7: world gravity raised from -9.81 to -35. At -9.81 everything fell
 // "moon-like" (a 2-unit jump hung in the air for ~1.3s). -35 gives the
@@ -95,7 +95,7 @@ export const MAX_VELOCITY = 1000;
 export const SLEEP_VELOCITY_THRESHOLD = 0.1;
 export const EXPLOSION_IMPULSE_DURATION = 0.15;
 
-// ─── Collision Groups (Rapier interaction groups: memberships<<16 | filter) ───
+// Collision Groups (Rapier interaction groups: memberships<<16 | filter)
 // Part colliders interact with everything; non-collidable parts (sensors,
 // spawn markers) interact with nothing; the character hitbox collides with
 // parts but is excluded from its own ground raycasts (via the raycast's
@@ -110,14 +110,14 @@ const GROUPS_CHAR = (GROUP_CHAR << 16) | 0xffff;
  *  NPCs: their pills must not collide with the player's pill). */
 const GROUPS_CHAR_NO_PLAYERS = (GROUP_CHAR << 16) | (0xffff & ~GROUP_CHAR);
 
-// ─── Character hitbox ───
+// Character hitbox
 // v1.3 (user request): the CharacterRoot part was DELETED. The character
 // now always uses this STANDARD hitbox (arm span x full height x torso
 // depth of the default character rig) and spawns at the Spawn part (or
 // the world's Spawn Position setting).
 export const DEFAULT_CHARACTER_HITBOX_SIZE = { x: 1.4, y: 2.0, z: 0.48 };
 
-// ─── Rapier async init ───
+// Rapier async init
 // The compat package inlines the wasm as base64; init() compiles it. Kicked
 // at module load (app boot on the client, worker boot on the server) so it
 // is normally long done before the first PhysicsWorld is constructed.
@@ -133,7 +133,7 @@ export function ensureRapierReady(): Promise<void> {
 }
 ensureRapierReady();
 
-// ─── Helper Functions ───
+// Helper Functions
 
 function signedClamp(value: number, maxAbs: number): number {
   if (Math.abs(value) > maxAbs) return Math.sign(value) * maxAbs;
@@ -144,7 +144,7 @@ function effectiveMass(mass: number): number {
   return Math.max(mass, 0.01);
 }
 
-// ─── Quaternion <-> Euler helpers ───
+// Quaternion <-> Euler helpers
 // Pure math (no three.js import in the engine): the EXACT conventions the
 // parts render with (three.js Euler 'XYZ', degrees in the store) so a
 // part's collider rotation always matches its visual rotation. Verified by
@@ -212,7 +212,7 @@ function quatMul(
   };
 }
 
-// ─── Physics Body (mirrors old interface) ───
+// Physics Body (mirrors old interface)
 
 export interface AABB {
   minX: number; minY: number; minZ: number;
@@ -246,7 +246,7 @@ export interface PhysicsBody {
   _prev?: { x: number; y: number; z: number };
 }
 
-// ─── Character State ───
+// Character State
 
 export interface CharacterState {
   position: { x: number; y: number; z: number };
@@ -256,7 +256,7 @@ export interface CharacterState {
   health: number;
 }
 
-// ─── Character Input ───
+// Character Input
 
 export interface CharacterInput {
   forward: boolean;
@@ -266,7 +266,7 @@ export interface CharacterInput {
   jump: boolean;
 }
 
-// ─── Collision Result ───
+// Collision Result
 
 export interface CollisionResult {
   resolved: boolean;
@@ -275,7 +275,7 @@ export interface CollisionResult {
   contactPoint?: { x: number; y: number; z: number };
 }
 
-// ─── Character Controller ───
+// Character Controller
 
 export class CharacterController {
   position: { x: number; y: number; z: number };
@@ -470,7 +470,7 @@ export class CharacterController {
   }
 }
 
-// ─── CharacterBodyView (pass 28: the neutral character-body handle) ───
+// CharacterBodyView (pass 28: the neutral character-body handle)
 //
 // cannon-es leaked CANNON.Body to the consumers (characterBody property,
 // getNamedCharacterBody). The view keeps the EXACT member surface the call
@@ -569,7 +569,7 @@ export class CharacterBodyView {
   }
 }
 
-// ─── Physics World (Rapier backend) ───
+// Physics World (Rapier backend)
 
 export class PhysicsWorld {
   bodies: Map<string, PhysicsBody> = new Map();
@@ -582,7 +582,7 @@ export class PhysicsWorld {
   private rapierBodies: Map<string, RapierRigidBody> = new Map();
   private preInitQueue: Array<() => void> = [];
 
-  // ─── v13.8: REAL joint constraints ───
+  // v13.8: REAL joint constraints
   // Every studio joint is realized as a real Rapier joint:
   //   Weld  -> JointData.fixed (freezes the CURRENT relative transform)
   //   Motor -> JointData.revolute + a velocity motor (spins)
@@ -614,7 +614,7 @@ export class PhysicsWorld {
    *  pill build can detect it is stale (removed or superseded). */
   private _charGen = 0;
 
-  // ─── v6.2.4: adaptive substepping (anti-tunneling) ───
+  // v6.2.4: adaptive substepping (anti-tunneling)
   // User report: "characters sometimes pass through unanchored parts".
   // A fast body (a brick flung by an explosion at the 120 u/s part speed
   // cap = 2 studs per 60 Hz step, a character at terminal fall = 0.83) can
@@ -679,7 +679,7 @@ export class PhysicsWorld {
     return false;
   }
 
-  // ─── Body Management ───
+  // Body Management
 
   /**
    * pass 14 (collision = visuals): an 8-sided convex hull that matches the
@@ -941,7 +941,7 @@ export class PhysicsWorld {
     this.joints = this.joints.filter(j => j.partAId !== id && j.partBId !== id);
   }
 
-  // ─── v13.8: realize studio joints as Rapier joints ───
+  // v13.8: realize studio joints as Rapier joints
   // Called from step(). Cheap when nothing changed: the sync sites in
   // Viewport3D assign a NEW array reference on every change, so a
   // reference compare is enough. Joints whose parts don't have physics
@@ -1040,7 +1040,7 @@ export class PhysicsWorld {
     for (const id of ids) this.removeBody(id);
   }
 
-  // ─── v13.6: character hitbox (real physics body for the player) ───
+  // v13.6: character hitbox (real physics body for the player)
 
   /**
    * Create the CharacterRoot hitbox (v13.7: fully parametric).
@@ -1150,7 +1150,7 @@ export class PhysicsWorld {
     return view;
   }
 
-  // ─── v1.1: NAMED character bodies (server-authoritative multiplayer) ───
+  // v1.1: NAMED character bodies (server-authoritative multiplayer)
   // The classic API above models ONE local character (characterBody). The
   // gamehost simulates one pill per PLAYER in the same world; these methods
   // keep per-player size/height (ground probes need them) and never touch
@@ -1415,7 +1415,7 @@ export class PhysicsWorld {
     return !!this.world.castRay(this._ray, len, true, undefined, undefined, undefined, exclude);
   }
 
-  // ─── Terrain & Tree Collision ───
+  // Terrain & Tree Collision
 
   /**
    * Add the terrain heightmap as a collidable surface.
@@ -1698,7 +1698,7 @@ export class PhysicsWorld {
     }
   }
 
-  // ─── Simulation Step ───
+  // Simulation Step
 
   step(deltaTime: number): void {
     if (isNaN(deltaTime) || !isFinite(deltaTime)) return;
@@ -1805,7 +1805,7 @@ export class PhysicsWorld {
     }
   }
 
-  // ─── Spatial Queries (v13.4 PERF) ───
+  // Spatial Queries (v13.4 PERF)
 
   /**
    * Collect collidable bodies whose AABB is within `radius` of a world point
@@ -1827,7 +1827,7 @@ export class PhysicsWorld {
     return out.length;
   }
 
-  // ─── pass 28: neutral body accessors (replaced the raw cannon-body leak) ───
+  // pass 28: neutral body accessors (replaced the raw cannon-body leak)
   // The old raw-body accessor handed out the cannon body directly;
   // consumers only used mass/sleep/teleport. These four cover every call
   // site (Viewport3D's far-body sleeping + anchored pushes + keyframe
@@ -1872,7 +1872,7 @@ export class PhysicsWorld {
     }
   }
 
-  // ─── Body Movers & Impulses ───
+  // Body Movers & Impulses
 
   private applyBodyMoversAndImpulses(dt: number): void {
     for (const body of this.bodies.values()) {
@@ -2066,7 +2066,7 @@ export class PhysicsWorld {
     }
   }
 
-  // ─── Sync physics body → PhysicsBody ──
+  // Sync physics body → PhysicsBody
 
   private syncRapierToPhysicsBodies(): void {
     const alpha = this._alpha;
@@ -2153,7 +2153,7 @@ export class PhysicsWorld {
     }
   }
 
-  // ─── Water Physics ───
+  // Water Physics
 
   setWaterState(bodyId: string, waterHeight: number): void {
     const body = this.bodies.get(bodyId);
@@ -2194,7 +2194,7 @@ export class PhysicsWorld {
     }
   }
 
-  // ─── Drag & Velocity Capping ───
+  // Drag & Velocity Capping
 
   private applyDrag(dt: number): void {
     for (const body of this.bodies.values()) {
@@ -2254,7 +2254,7 @@ export class PhysicsWorld {
     this._lastPartSpeed = maxSpeed;
   }
 
-  // ─── Impulse Tracking ───
+  // Impulse Tracking
 
   private tickImpulses(dt: number): void {
     for (const body of this.bodies.values()) {
@@ -2289,7 +2289,7 @@ function partElasticity(part: StudioPart): number {
   return part.elasticity ?? getMaterialProps(part.material).elasticity;
 }
 
-// ─── Utility Functions ───
+// Utility Functions
 
 export function computeAABB(
   position: { x: number; y: number; z: number },

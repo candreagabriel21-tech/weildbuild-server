@@ -1,366 +1,259 @@
-# 🚀 WeildBuild Server, Deployment Guide
+# WeildBuild Server, Deployment Guide
 
-This guide takes you from zero to a live platform: **Main Server + Realtime + two Game Hosts**, all on free tiers, kept awake 24/7 by a free **UptimeRobot** monitor, with a **Neon Postgres** database and **Backblaze B2** storage.
+This guide takes you from zero to a live platform: **Main Server + Realtime
++ two Game Hosts** on Render's free tier, with the **database and file
+storage on your own laptop** (embedded Postgres behind the laptop bridge).
+The client is the `weildbuild-browser` repository, hosted on Vercel.
 
-**Time needed:** ~45-60 minutes (most of it is clicking through dashboards).
+There is no cloud database and no cloud storage: the laptop holds everything.
 
 ---
 
 ## 0. The big picture
 
 ```
- Desktop app ──────────┐
- (Tauri, any user)     │  HTTPS + JWT
-                       ▼
-              ┌─────────────────┐        ┌──────────────────┐
-              │  MAIN SERVER    │◄──────►│  NEON POSTGRES   │
-              │  (auth, games,  │        │  (all data)      │
-              │   items, place- │        └──────────────────┘
-              │   ment, version)│        ┌──────────────────┐
-              │  weildbuild-main│───────►│  BACKBLAZE B2    │
-              └───┬────────┬────┘        │  (4 buckets:     │
-     placement     │        │             │  assets, files,  │
-                  ▼        ▼             │  reports, backup)│
-        ┌─────────────┐ ┌─────────────┐ └──────────────────┘
-        │ GAME HOST 1 │ │ GAME HOST 2 │
-        │ "Server 1"  │ │ "Server 2"  │  ← runs the mini-server
-        │ (instances) │ │ (overflow)  │    instances (rooms)
-        └──────┬──────┘ └──────┬──────┘
-               │  Socket.IO    │
-               ▼               ▼
-        players' desktop apps connect directly to their instance
+ browser (Vercel)
+        |
+        | HTTPS
+        v
+ MAIN SERVER (Render)  <---  laptop bridge polls /__bridge/poll and runs every
+        |      |                     database job                            |
+        |      | placement                                                   v
+        |      v                              embedded Postgres + files on the
+        |    GAME HOSTS                       laptop (pgdata/, wb-storage/)
+        | pushes moderation warnings and announcement letters
+        v
+    REALTIME
+ (friend pushes, invites, letters)
 ```
 
-| Service | What it does | Account |
+| Service | What it does | Suggested account |
 |---|---|---|
-| `weildbuild-main` | The brain: accounts, friends, games, item shop, notifications, version check, instance placement | 1 (you) |
-| `weildbuild-realtime` | Presence, friend events, DM push, lobby | 2 (friend) |
-| `weildbuild-gamehost-1` | "Server 1", mini-server instances | 3 (friend) |
-| `weildbuild-gamehost-2` | "Server 2", overflow instances | 4 (friend) |
+| `weildbuild-main` | The brain: accounts, friends, games, item shop, notifications, version gate, instance placement. The only service that touches the database (through the bridge) | 1 (you) |
+| `weildbuild-realtime` | Presence, friend request/accept pushes, invites, announcement letters, lobby relay | 2 |
+| `weildbuild-gamehost-1` | "Server 1", the mini-server instances | 3 |
+| `weildbuild-gamehost-2` | "Server 2", overflow instances | 4 |
 
-**Why 4 accounts?** Render's free tier gives each account ~750 instance-hours/month. One service kept awake 24/7 burns ~730 h, so **one always-awake service per account** fits exactly. Four services on one account would get suspended around day 8. (Keep-alive needs no 5th account anymore, a free UptimeRobot monitor does the job, see section 6.)
+**Why 4 accounts?** Render's free tier gives each account ~750 instance-hours
+per month. One service kept awake 24/7 burns ~730 h, so **one always-awake
+service per account** fits exactly; four services on one account get
+suspended around day 8. Fewer accounts is fine: prioritise Main, then
+Realtime, then the game hosts (a sleeping host cold-starts in 30-60 s on the
+first join).
 
-> **Fewer than 4 accounts?** Prioritize: Main → Realtime → Game Host 1 → Game Host 2. Game hosts that aren't kept awake will cold-start (~30-60 s) on the first join attempt, players just see "waking up the server…" and can retry. Everything still works.
-
----
-
-## 1. Neon Postgres (5 min)
-
-Supabase's free tier deletes inactive databases, Neon doesn't. That's why we're moving.
-
-1. Go to **https://neon.tech** → **Sign Up** (GitHub login works great).
-2. **Create project** → name it `weildbuild` → pick the region closest to you (e.g. *AWS eu-central-1 (Frankfurt)* to match the rest of the stack).
-3. On the project dashboard, find **Connection string** → **Prisma** connection string. It looks like:
-   ```
-   postgresql://USER:PASSWORD@ep-xxxx-xxxx-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require
-   ```
-4. **Copy it somewhere safe**, it's the `DATABASE_URL` every service needs.
-
-> 💡 Neon free tier: 0.5 GB storage, autosuspend after idle, all fine, it wakes in ~1 s and never deletes data.
+The laptop must be on for anything that reads or writes data. When it is
+off, logins, saves and friend actions fail with a clear error instead of
+pretending to succeed.
 
 ---
 
-## 2. Push the server repo to GitHub (5 min)
-
-> **Self-contained since v1.2:** the server repo builds on its own. The
-> game engine sources it shares with the platform client are vendored in
-> `server/engine/` (a synced copy of `platform/src/lib`), so pushing ONLY
-> the server folder is enough. No `platform/` sibling needed on Render.
-
-1. Create a new GitHub repo, e.g. `weildbuild-server` (private is fine, Render reads private repos).
-2. From the `weildbuild-server` folder:
-   ```bash
-   git init
-   git add .
-   git commit -m "WeildBuild platform server v1.2 (Render build fix)"
-   git remote add origin https://github.com/YOUR-NAME/weildbuild-server.git
-   git push -u origin main
-   ```
-3. **Add your friends as collaborators** (Repo → Settings → Collaborators) so their Render accounts can connect it.
-
----
-
-## 3. Backblaze B2, the four buckets (10 min)
-
-You already have B2 keys + the `weildbuild` assets bucket. We add three more buckets (same account is fine, buckets are free; only storage costs, and it's cheap).
-
-| Bucket name | Purpose |
-|---|---|
-| `weildbuild` *(exists)* | Assets, face PNGs, textures, audio, thumbnails |
-| `weildbuild-gamefiles` | Game files, published builds, project exports |
-| `weildbuild-reports` | Reports, bug reports, moderation, diagnostics |
-| `weildbuild-backups` | Backups, database exports, snapshots |
-
-1. **https://console.backblaze.com** → **B2 Cloud Storage** → **Buckets** → **Create a Bucket** (three times):
-   - Name: `weildbuild-gamefiles` / `weildbuild-reports` / `weildbuild-backups`
-   - **Private** bucket, no object lock.
-2. **App Keys** → **Add a New Application Key**:
-   - Name: `weildbuild-server`
-   - Allow access to **All buckets** (it needs the assets bucket AND the new three).
-3. Copy the **keyID** and the **applicationKey** (shown only once!).
-4. Check your **Endpoint** on any bucket's page, e.g. `s3.eu-central-003.backblazeb2.com`. All four buckets on one account share the same endpoint region.
-
-> If your buckets live in different regions, set `B2_ENDPOINT` per service later, but simplest is: keep them all in one region.
-
----
-
-## 4. Generate the two secrets (2 min)
-
-Run these anywhere Node is installed and save the outputs:
+## 1. Generate the two secrets
 
 ```bash
-# AUTH_SECRET, signs login tickets. MUST be identical on ALL services.
+# AUTH_SECRET: signs login tickets. MUST be identical on EVERY service.
 node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
-# INTERNAL_TOKEN, main ↔ game hosts server-to-server. Same on main + both game hosts.
+# INTERNAL_TOKEN: service-to-service. Same on main + realtime + both game hosts.
 node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
 ```
 
-⚠️ **Never commit these.** You'll paste them directly into Render dashboards.
+Never commit these. Paste them straight into the Render dashboards.
 
 ---
 
-## 5. Deploy on Render, the 4-account plan (20 min)
+## 2. Deploy on Render
 
-Every account does the same simple thing: **create ONE web service from the shared GitHub repo**. You can do this for your friends on their machines, or send them this section.
+Every account creates ONE web service from this GitHub repository:
 
-### How to create one service (repeat per account)
+1. Log in to the Render account, **New +**, **Web Service**.
+2. Connect the `weildbuild-server` repository.
+3. **Runtime** Node, **Branch** `main`, **Region** Frankfurt,
+   **Build Command** `npm install && npm run build`, **Instance Type** Free.
+4. Add every environment variable from the table below, then **Create Web Service**.
 
-1. Log in to the Render account → **New +** → **Web Service**.
-2. **Connect** the `weildbuild-server` GitHub repo (friends need collaborator access first).
-3. Fill in the fields from the table for that account:
-   - **Name** / **Region** (*Frankfurt*) / **Branch** (`main`)
-   - **Runtime**: Node
-   - **Build Command**: `npm install && npm run build`
-   - **Start Command**: from the table
-   - **Instance Type**: Free
-4. Click **Add Environment Variable** for every row in the table's env section (secrets pasted, not typed).
-5. **Create Web Service** → wait for build (~2-4 min) → watch the log for the startup banner.
+`render.yaml` at the repository root is the same setup as a blueprint.
 
-### Account 1, YOU, `weildbuild-main`
+### Account 1, `weildbuild-main`
 
 | Field | Value |
 |---|---|
-| Name | `weildbuild-main` |
 | Start Command | `npm run start:main` |
 | Health check path | `/health` |
-
-Environment variables:
 
 | Key | Value |
 |---|---|
 | `NODE_ENV` | `production` |
-| `DATABASE_URL` | *(Neon connection string from step 1)* |
-| `AUTH_SECRET` | *(from step 4)* |
-| `INTERNAL_TOKEN` | *(from step 4)* |
-| `B2_KEY_ID` | *(from step 3)* |
-| `B2_APPLICATION_KEY` | *(from step 3)* |
-| `B2_ENDPOINT` | `s3.eu-central-003.backblazeb2.com` *(yours!)* |
-| `B2_ASSETS_BUCKET` | `weildbuild` |
-| `B2_GAMEFILES_BUCKET` | `weildbuild-gamefiles` |
-| `B2_REPORTS_BUCKET` | `weildbuild-reports` |
-| `B2_BACKUPS_BUCKET` | `weildbuild-backups` |
-| `ALLOWED_ORIGINS` | `tauri://localhost,http://tauri.localhost,http://localhost:3000,https://weildbuild.vercel.app`, v1.3.2+: every `localhost`/`127.0.0.1` port is ALSO always allowed, so local tools (e.g. Admin CTRL on :5173) work no matter what |
-| `CLIENT_LATEST_VERSION` | `1.0.0` |
-| `CLIENT_MIN_VERSION` | `1.0.0` |
+| `USE_BRIDGE` | `1` (the database is the laptop's) |
+| `AUTH_SECRET` | *(from step 1)* |
+| `INTERNAL_TOKEN` | *(from step 1)* |
+| `REALTIME_SERVER_URL` | the realtime service's public URL (instant announcement and moderation pushes; without it those arrive on the next poll) |
+| `ALLOWED_ORIGINS` | `https://weildbuild.vercel.app` (every `localhost`/`127.0.0.1` port and every `*.vercel.app` is always allowed too) |
 | `CLIENT_DOWNLOAD_URL` | `https://weildbuild.vercel.app` |
+
+Optional: `CLIENT_LATEST_VERSION` / `CLIENT_MIN_VERSION` (empty = the
+package.json version and no minimum), `B2_ASSETS_BUCKET`, `B2_REPORTS_BUCKET`,
+`B2_BACKUPS_BUCKET` (folder names on the laptop; keep the defaults), and the
+`WB_FASTSTORE*` variables listed in README.md.
 
 ### Account 2, `weildbuild-realtime`
 
 | Field | Value |
 |---|---|
-| Name | `weildbuild-realtime` |
 | Start Command | `npm run start:realtime` |
 | Health check path | `/health` |
 
 | Key | Value |
 |---|---|
 | `NODE_ENV` | `production` |
-| `DATABASE_URL` | *(same Neon string)* |
-| `AUTH_SECRET` | *(same as main, critical!)* |
-| `ALLOWED_ORIGINS` | `tauri://localhost,http://tauri.localhost,http://localhost:3000,https://weildbuild.vercel.app`, v1.3.2+: every `localhost`/`127.0.0.1` port is ALSO always allowed, so local tools (e.g. Admin CTRL on :5173) work no matter what |
+| `AUTH_SECRET` | *(same as main)* |
+| `INTERNAL_TOKEN` | *(same as main)* - **required** |
+| `MAIN_SERVER_URL` | the public URL of `weildbuild-main` |
+| `ALLOWED_ORIGINS` | `https://weildbuild.vercel.app` |
+
+**Without `INTERNAL_TOKEN` and `MAIN_SERVER_URL` the realtime server drops
+every friend push, invite and letter** (the gate fails closed). Its log says
+so at start-up, and `/health` shows `"mainGate": {"status": "ok"}` only when
+both are right. Check it right after deploying:
+
+```
+curl https://<your-realtime>.onrender.com/health
+```
 
 ### Account 3, `weildbuild-gamehost-1` ("Server 1")
 
 | Field | Value |
 |---|---|
-| Name | `weildbuild-gamehost-1` |
 | Start Command | `npm run start:gamehost` |
 | Health check path | `/health` |
 
 | Key | Value |
 |---|---|
 | `NODE_ENV` | `production` |
-| `DATABASE_URL` | *(same Neon string)* |
 | `AUTH_SECRET` | *(same as main)* |
 | `INTERNAL_TOKEN` | *(same as main)* |
-| `ALLOWED_ORIGINS` | `tauri://localhost,http://tauri.localhost,http://localhost:3000,https://weildbuild.vercel.app`, v1.3.2+: every `localhost`/`127.0.0.1` port is ALSO always allowed, so local tools (e.g. Admin CTRL on :5173) work no matter what |
-| `MAIN_SERVER_URL` | ⚠ **THE #1 DEPLOYMENT BUG, read the warning below!** The URL of the Main Server **CLIENTS connect to**. If your main is `https://weildbuild-server.onrender.com`, use EXACTLY that, NOT `weildbuild-main.onrender.com` unless that is genuinely your main's URL. |
+| `MAIN_SERVER_URL` | the public URL of `weildbuild-main`, exactly the one clients use |
+| `ALLOWED_ORIGINS` | `https://weildbuild.vercel.app` |
 | `HOST_ID` | `server-1` |
 | `HOST_LABEL` | `Server 1` |
 | `HOST_PRIORITY` | `1` |
 | `MAX_INSTANCES_PER_HOST` | `6` |
 | `MAX_PLAYERS_PER_INSTANCE` | `10` |
-| `EMPTY_GRACE_MS` | `20000` |
-| `HEARTBEAT_INTERVAL_MS` | `15000` |
 
 ### Account 4, `weildbuild-gamehost-2` ("Server 2", overflow)
 
-Identical to Account 3 **except**:
+Identical to Account 3 except `HOST_ID=server-2`, `HOST_LABEL=Server 2`,
+`HOST_PRIORITY=2`.
 
-| Key | Value |
-|---|---|
-| Name | `weildbuild-gamehost-2` |
-| `HOST_ID` | `server-2` |
-| `HOST_LABEL` | `Server 2` |
-| `HOST_PRIORITY` | `2` |
+**`MAIN_SERVER_URL`, the thing that breaks game servers.** The game hosts
+register with Main through this URL. If it is wrong (an old deployment, a
+service that 404s, localhost) the hosts retry every 15 seconds and never
+appear, and every join fails with "No game hosts are registered with this
+server". Verify in five seconds:
 
-> **⚠⚠⚠ `MAIN_SERVER_URL`, the #1 thing that breaks game servers ⚠⚠⚠**
->
-> The game hosts use this URL to REGISTER themselves with the Main Server.
-> It must be the URL of the main server **the clients talk to**, the same
-> one baked into the desktop app. If it points anywhere else (an old
-> deployment, a service that 404s, localhost), the hosts retry registration
-> every 15 seconds FOREVER and never appear in Main's database. Every game
-> join then fails with **"No game hosts are registered with this server"**.
->
-> **Verify it in 5 seconds after deploying a game host:**
-> ```
-> curl https://<your-gamehost>.onrender.com/health
-> ```
-> Look for `"registered": true` and the right `"mainUrl"`. If `registered`
-> is `false`, the `lastRegisterError` field tells you exactly why (e.g.
-> `Main Server (https://...) responded 404` = wrong URL).
->
-> And on the Main Server itself, `curl https://<your-main>.onrender.com/health`
-> should show `"hosts": { "online": 1+, "registered": 1+ }`.
-
----
-
-## 6. Keep everything awake, UptimeRobot (5 min)
-
-Render's free tier puts a service to sleep after **15 minutes** with no inbound traffic, and waking up takes ~30-60 s, not great for players. Instead of running our own pinger service (which would eat a 5th Render account), we let a free online monitoring **bot** do the pinging on a schedule. It keeps every service awake **and** emails you the moment something actually goes down. Two good options, pick one:
-
-### Option A, UptimeRobot (recommended)
-
-1. Go to **https://uptimerobot.com** → **Sign Up** (free plan: 50 monitors at 5-minute intervals, plenty).
-2. Click **Add New Monitor** → type **HTTP(s)**.
-3. Create **one monitor per service** (four in total):
-
-   | Friendly name | URL to monitor |
-   |---|---|
-   | WeildBuild Main | `https://weildbuild-main.onrender.com/health` |
-   | WeildBuild Realtime | `https://weildbuild-realtime.onrender.com/health` |
-   | WeildBuild Game Host 1 | `https://weildbuild-gamehost-1.onrender.com/health` |
-   | WeildBuild Game Host 2 | `https://weildbuild-gamehost-2.onrender.com/health` |
-
-4. Leave the interval at **5 minutes** (well under Render's 15-minute sleep timer) → **Create Monitor**.
-5. Repeat for the other three services.
-
-That's it, every service now gets an inbound request every 5 minutes, so nothing ever sleeps, and the dashboard doubles as your at-a-glance status page (plus email alerts if a service truly crashes).
-
-### Option B, cron-job.org
-
-Same idea: **https://cron-job.org** → free account → **Create Cronjob** → paste one of the `/health` URLs above → schedule **Every 5 minutes** → **Create**. One job per service.
-
-> Adding **Game Host 3** later? The whole keep-alive config is just: add one more monitor for its `/health` URL.
-
----
-
-## 7. First-run database setup, AUTOMATIC (0 min)
-
-**You don't have to do anything.** As of **v1.3.1**, the Main Server sets up the database **by itself**, in the background, a few seconds after every start:
-
-1. It runs `prisma db push`, this creates/updates all tables. It's safe to re-run: if the database is already up to date it does nothing and finishes in about a second.
-2. If the database is **completely empty** (a brand-new Neon project), it also runs the seed, the default admin account (**WeildBuild**) + the 34 shop items. If even one user account already exists, the seed is skipped, so it can never reset a password you changed.
-
-This replaced the old instructions that used the **Render Shell**, which Render has since made a **paid feature** ("Shell is not supported for free compute plans"). No Shell needed anymore.
-
-You can watch it happen: Render dashboard → `weildbuild-main` → **Logs** → right after startup you'll see lines starting with `[db-setup]`, ending with `Database ready`.
-
-<details>
-<summary>Manual alternative (only if you like doing things by hand)</summary>
-
-On your own computer, with `DATABASE_URL` set to the Neon connection string in a `.env` file inside this folder:
-
-```bash
-npm install
-npm run setup   # = prisma db push + seed (same thing the server does automatically)
+```
+curl https://<your-gamehost>.onrender.com/health     -> "registered": true
+curl https://<your-main>.onrender.com/health         -> "hosts": { "online": 1+, "registered": 1+ }
 ```
 
-This is also the fix if you ever want to *force* a re-seed: the automatic seed only runs on a completely empty database.
-</details>
+---
 
-**Verify it worked**, a minute or two after the first deploy, visit `https://<your-main-server>.onrender.com/api/items?type=face` in a browser. You should see 20 face JSONs.
+## 3. The laptop (once)
+
+The bridge files ship with this repository (`laptop-bridge.mjs`,
+`install.bat`, `start.bat`, `stop.bat`, `db.bat`, `update-bridge.bat`).
+
+1. Put the repository on the laptop (clone it, or unzip a release into a
+   folder) and open that folder.
+2. Double-click `install.bat`. It installs Node.js if missing, runs
+   `npm install` (that also fetches the embedded Postgres binaries), writes
+   `.env` (it asks for the `INTERNAL_TOKEN`), creates a logon auto-start task
+   and starts the bridge hidden.
+3. Open **http://localhost:7878**. Every dot should be green.
+4. `start.bat` shows the bridge in a window with the live log; `stop.bat`
+   stops it cleanly; `db.bat` opens a SQL console (`RESET` wipes the test
+   database, `UNPACK-WORLDS` converts compressed worlds back to plain JSON);
+   `update-bridge.bat` applies a repository update right now.
+5. Keep the laptop on and logged in. The bridge restarts itself at logon.
+
+After the first install the bridge keeps itself up to date from this
+repository: at start-up and every 6 hours it compares every file with
+`bridge-manifest.json`, downloads what changed into a staging folder, checks
+each sha256 before touching anything, backs up the previous set and restarts.
+`BRIDGE_UPDATE_APPLY=0` in `.env` reports updates without installing them,
+`BRIDGE_UPDATE_CHECK=0` switches the updater off.
+
+**When you change files that live on the laptop, run
+`npm run build:bridge-manifest` and commit `bridge-manifest.json`,** or the
+updater cannot see the change.
 
 ---
 
-## 8. Smoke tests (5 min)
+## 4. Keep everything awake
 
-Run these from any terminal (or browser for the GETs):
+Render's free tier puts a service to sleep after **15 minutes** without
+traffic; waking takes 30-60 s. The laptop's long-poll keeps **main** awake on
+its own. For the other services use a free monitor at a 5-minute interval:
 
-```bash
-MAIN=https://weildbuild-main.onrender.com
+- **UptimeRobot**: free plan, one HTTP(s) monitor per service on its `/health`
+  URL (`weildbuild-main`, `weildbuild-realtime`, `weildbuild-gamehost-1`,
+  `weildbuild-gamehost-2`).
+- **cron-job.org**: same idea, one cronjob per service, every 5 minutes.
 
-# 1. All services healthy?
-curl -s $MAIN/health
-curl -s https://weildbuild-realtime.onrender.com/health
-curl -s https://weildbuild-gamehost-1.onrender.com/health
-curl -s https://weildbuild-gamehost-2.onrender.com/health
-
-# 2. Version gate answers?
-curl -s $MAIN/version
-
-# 3. Login as the seeded admin.
-#    v1.11 security note: the bootstrap password below ("WeildBuild2026!")
-#    is the ORIGINAL seed credential from scripts/supabase-schema.sql. It
-#    MUST be rotated on Render (Admin → Environment → change the admin
-#    user's password hash, or use the /api/auth reset flow) immediately
-#    after the first deploy. Do not run production with this password.
-curl -s -X POST $MAIN/api/auth -H "Content-Type: application/json" \
-  -d '{"action":"login","username":"WeildBuild","password":"WeildBuild2026!"}'
-
-# 4. Game hosts registered? After ~30 s of both hosts running:
-curl -s $MAIN/api/instances
-#    And the UptimeRobot dashboard should show all four monitors "Up".
-```
-
-Then the real test: **log in from the desktop app** (the rewired v13.1 client), login, shop, friends, publish a game, and join it. The first join should print in the gamehost logs: `[instance] …` and the main logs: `[instances] placed player on …`.
+Either one also emails you when a service really goes down. Adding Game Host
+3 later means one more account (Account 3's table with
+`HOST_ID=server-3`, `HOST_PRIORITY=3`) and one more monitor.
 
 ---
 
-## 9. Operating the platform
+## 5. First-run database setup, automatic
+
+Nothing to do. The laptop bridge runs `prisma db push` when
+`prisma/schema.prisma` changed since the last start (it creates or updates
+every table; it is safe to re-run), and Main seeds the shop items when the
+database is empty.
+
+Admin accounts are never seeded. Set `ADMIN_USERNAME` and
+`ADMIN_PASSWORD` on the Main service once; the account is created at the
+next start if it does not exist yet and its password is never overwritten.
+
+---
+
+## 6. Operating the platform
 
 | Task | How |
 |---|---|
-| **Release a new client version** | Set `CLIENT_LATEST_VERSION` (+ `CLIENT_MIN_VERSION` if it's a forced update) on the Main Service env vars. Old clients see the update screen on next launch. |
-| **Deploy server code changes** | `git push` to `main`, every service auto-deploys (autoDeploy: true). |
-| **Take a backup** | Settings → Back Up Now in the app (admin), or `POST /api/admin/backup`, lands in the `weildbuild-backups` B2 bucket. |
-| **See who's playing** | `GET /api/instances`, live list of running mini servers + player counts. Or open **WB Admin CTRL** (player *names* per instance). |
-| **Change client version / download links** | Open **WB Admin CTRL** → *Version gate* card → edit → Save. Applies instantly (clients check `/version` on boot). Values set here override the `CLIENT_*` env vars. |
-| **Check uptime** | UptimeRobot dashboard, every monitor should be **Up**; you get an email alert the moment one goes down. |
-| **Add Game Host 3** | Another friend account, same as Account 3 but `HOST_ID=server-3`, `HOST_PRIORITY=3`, plus one more UptimeRobot monitor for its `/health` URL (section 6). |
+| Deploy server changes | `git push` to `main`; every service auto-deploys. Run `npm run build:bridge-manifest` first when laptop files changed. |
+| Take a backup | `POST /api/admin/backup` (admin) writes a JSON dump to the laptop's `weildbuild-backups` folder. |
+| See who is playing | `GET /api/instances`, live rooms with player counts; per-instance names in WB Admin CTRL. |
+| Version gate | WB Admin CTRL, *Version gate* card. Unset = package.json version and no minimum. |
+| Check the database path | `https://<main>/health`: `bridge.connected: true`, `fastStore.pending: 0`. |
+| Check realtime delivery | `https://<realtime>/health`: `mainGate.status: "ok"`. |
+| Check the laptop | `http://localhost:7878`, or `https://<main>/__bridge/status`. |
 
 ---
 
-## 10. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| Build fails: `TS7016 Could not find a declaration file for module 'express'` | **Fixed in v1.2.0**, Render builds with `NODE_ENV=production`, and npm skips devDependencies in that mode. v1.2 puts `prisma`, `typescript`, `tsx` and all `@types/*` in `dependencies`, so this can't happen. If you ever see it again, someone moved them back to `devDependencies`, undo that. |
-| Build fails: `Could not resolve "cannon-es"` / `"zustand"` / `"react"` while bundling `engine/` | **Fixed in v1.2.1**, same root cause as above: the world-runtime bundler inlines `react`, `three`, `cannon-es` and `zustand` at build time, so they must live in `dependencies` (not `devDependencies`), or the Render install skips them. |
-| `502` / cold start slowness on first request | Free-tier wake-up (~30-60 s). If it keeps happening, check the UptimeRobot monitor for this service is **Up** with a 5-minute interval (section 6). |
-| Login fails with CORS error in app logs | The desktop origin is missing from `ALLOWED_ORIGINS`. Windows Tauri = `http://tauri.localhost`, macOS/Linux = `tauri://localhost`. Add both. |
-| Game join says "No game servers available" / "No game hosts are registered" | No game host has registered with this main. **Check in 5 seconds:** `curl https://<gamehost>/health` → is `registered: true`? If not, `lastRegisterError` says why, almost always `MAIN_SERVER_URL` pointing at the wrong place (must be the URL clients use) or `INTERNAL_TOKEN` not matching main's. Registration retries every 15 s and the join error names the exact fix. |
-| Realtime connects then instantly drops | `AUTH_SECRET` on realtime differs from main → tickets don't verify. Make them identical. |
-| `P1001 Can't reach database` | `DATABASE_URL` missing/wrong on that service, or Neon project paused (it auto-resumes, just retry). |
+| Friend pushes, invites or letters never arrive | `https://<realtime>/health` → `mainGate.status` is not `ok`: `unauthorized` = `INTERNAL_TOKEN` differs from main's (or is unset) on the realtime service; `unreachable` = `MAIN_SERVER_URL` wrong. Fix the variable, redeploy realtime. |
+| Logins and saves fail with "bridge offline" | The laptop is off, asleep, or the bridge is stopped (`stop-now.flag` present?). `https://<main>/health` shows `bridge.connected: false`. Start the bridge (`start.bat`) and check `http://localhost:7878`. |
+| `fastStore.pending` keeps growing | The laptop answers but a write keeps failing verification (`fastStore.degraded: true` in `/health`). Read the laptop's `bridge-log.txt`; usually the laptop folder is on an older schema (`update-bridge.bat`) or its disk is full. |
+| Game join says "No game hosts are registered" | `curl https://<gamehost>/health`: `registered: false` + `lastRegisterError` (wrong `MAIN_SERVER_URL` or `INTERNAL_TOKEN`). |
+| Realtime connects then instantly drops | `AUTH_SECRET` on realtime differs from main's. |
+| `502` / cold start on first request | Free-tier wake-up (~30-60 s); add the keep-awake monitor. |
+| Build fails: `Could not resolve "react"` / `"zustand"` / `"rapier"` while bundling `engine/` | Those packages must stay in `dependencies` (Render builds with `NODE_ENV=production`, npm skips devDependencies then). |
 | Free hours exhausted (service suspended) | That account hosts more than one always-awake service. Move one to another account. |
+| The bridge updated itself into a broken state | It restores the previous backup set after 4 failed starts. Backups live in `.bridge-backups/<date>/` (last 3 kept). |
 
 ---
 
-## 11. Security notes
+## 8. Security notes
 
-- **Rotate the old Supabase service key** that was in the shared `.env` (Backblaze console → App Keys → the old key), it appeared in a zip you distributed.
-- `AUTH_SECRET` and `INTERNAL_TOKEN` live **only** in Render env vars, never in the repo, never in the client.
-- All write routes require a valid ticket; game-host internal routes require the internal token; the admin routes require `top_admin`.
-- The client NEVER talks to Neon or B2 directly, only Main Server does. Keep it that way.
+- `AUTH_SECRET` and `INTERNAL_TOKEN` live only in Render env vars and the
+  laptop's `.env`, never in the repository, never in the client.
+- Every write route needs a valid ticket; the service-to-service routes need
+  the internal token; admin routes need `top_admin`.
+- The client never talks to the laptop; only Main does, through the bridge.
+- Game worlds are stored compressed, not encrypted (owner decision);
+  encryption is only applied on File > Export in the studio.

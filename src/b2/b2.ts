@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild B2 → BRIDGE shim
-// ═══════════════════════════════════════════════════════════
 // Same exported surface the routes already import, but every call
 // is relayed to the laptop's local storage folder. Roll back: git revert.
 import { bridgeB2 } from "../bridge/render-bridge";

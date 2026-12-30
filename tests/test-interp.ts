@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, v6.2.6 entity interpolation + report throttle test
-// ═══════════════════════════════════════════════════════════════════
 // Regression test for the client-side interpolation core that remote
 // character rendering runs on (sampleInterp in netcode-bridge) plus the
 // 0.25 s state-report throttle (reportPlayerState):
@@ -35,7 +33,7 @@ import { PLAYER_REPORT_HZ } from "../engine/game-engine/character-constants";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function main(): void {
-  // ── 1. Linear interpolation between two live samples ──
+  // 1. Linear interpolation between two live samples
   {
     const buf: InterpSample[] = [
       { t: 1000, x: 0, y: 0, z: 0, yaw: 0 },
@@ -54,7 +52,7 @@ function main(): void {
     assert.ok(Math.abs(vSample!.vy - 10) < 1e-6, `vy expected 10 studs/s, got ${vSample!.vy}`);
   }
 
-  // ── 2. Empty buffer → null; ends hold ──
+  // 2. Empty buffer → null; ends hold
   {
     assert.strictEqual(sampleInterp([], 1000, INTERP_GAP_CAP_MS, INTERP_TELEPORT_STUDS), null,
       "empty buffer must sample to null");
@@ -68,7 +66,7 @@ function main(): void {
     assert.strictEqual(after.x, 2, "render clock past the buffer holds the LAST sample (stalled stream)");
   }
 
-  // ── 3. A time gap HOLDS - no creep between distant samples ──
+  // 3. A time gap HOLDS - no creep between distant samples
   // The remote gap cap is 500 ms (two missed 0.25 s report periods).
   {
     const buf: InterpSample[] = [
@@ -80,7 +78,7 @@ function main(): void {
       `a 700ms gap must hold the earlier sample, got x=${held!.x} (slow creep bug)`);
   }
 
-  // ── 4. A teleport holds, then snaps at the right moment ──
+  // 4. A teleport holds, then snaps at the right moment
   {
     const buf: InterpSample[] = [
       { t: 1000, x: 0, y: 0, z: 0, yaw: 0 },
@@ -92,7 +90,7 @@ function main(): void {
     assert.strictEqual(after.x, 100, "once the clock reaches the new sample it snaps");
   }
 
-  // ── 5. Yaw takes the SHORTEST ARC ──
+  // 5. Yaw takes the SHORTEST ARC
   {
     const buf: InterpSample[] = [
       { t: 1000, x: 0, y: 0, z: 0, yaw: 3.0 },
@@ -103,7 +101,7 @@ function main(): void {
       `yaw halfway between 3.0 and -3.0 must be near +/-PI (shortest arc), got ${mid.yaw}`);
   }
 
-  // ── 6. reportPlayerState rides the 4 Hz throttle ──
+  // 6. reportPlayerState rides the 4 Hz throttle
   void (async () => {
     resetNetcodeBridge();
     const sent: Array<{ x: number; jumping: boolean }> = [];

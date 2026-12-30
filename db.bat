@@ -3,9 +3,7 @@ chcp 65001 >nul 2>&1
 cd /d "%~dp0"
 title WeildBuild DB console
 
-REM ═══════════════════════════════════════════════════════════
 REM  WeildBuild bridge - DB console
-REM ═══════════════════════════════════════════════════════════
 REM  Opens a psql-like REPL against the local embedded Postgres,
 REM  using the same DATABASE_URL the bridge uses (read from .env).
 REM  No psql binary needed - uses node + prisma so it works on a
@@ -21,7 +19,6 @@ REM    EXIT / QUIT  close.
 REM
 REM  The DB password is read from .env. If .env is missing, run
 REM  install.bat first - it writes .env for you.
-REM ═══════════════════════════════════════════════════════════
 
 if not exist ".env" (
     echo.

@@ -1,13 +1,11 @@
-// ═══════════════════════════════════════════════════════════
-// WeildBuild DB, items, games, notifications, DMs, transactions
-// ═══════════════════════════════════════════════════════════
+// WeildBuild DB, items, games, notifications, transactions
 import { isGuestName, cleanText } from "../shared/safety";
 import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./client";
 import { sanitizeString } from "./users";
 
-// ─────────────────────────── ITEMS ───────────────────────────
+// ITEMS
 
 export function rowToItem(row: any): any {
   return {
@@ -92,7 +90,7 @@ export async function buyItemAtomic(username: string, itemId: string): Promise<
   }
 }
 
-// ─────────────────────────── GAMES ───────────────────────────
+// GAMES
 // v2.0 (user decision): the server stores game worlds as PLAIN JSON
 // (extra_data.studioState). Encryption now happens ONLY when a player
 // exports/downloads a game file in the create tab (.wbworld). Encrypted
@@ -108,6 +106,34 @@ import {
   decryptWbworldBuffer,
   bufferFromBase64,
 } from "../shared/wbworld";
+import { packWorld, unpackWorld, isPackedWorld } from "../shared/world-store";
+import { fastStoreTx } from "../bridge/fast-store";
+
+/** Read the stored world of a game. Understands every format that can be on the laptop:
+ *  v1.3 packed (game_worlds, WBGZ1), v2.0 plain JSON (extra_data.studioState), v1.x encrypted (game_worlds, WBWD1). */
+async function loadStudioState(gameId: string, extraData: any): Promise<any | null> {
+  try {
+    const worldRow = await prisma.gameWorld.findUnique({ where: { gameId }, select: { world: true } });
+    if (worldRow && isPackedWorld(worldRow.world)) {
+      const unpacked = unpackWorld(worldRow.world);
+      if (!unpacked) console.error(`[world] game ${gameId}: stored world failed its checksum check`);
+      return unpacked?.studioState ?? null;
+    }
+    const plain = extraData?.studioState;
+    if (plain && typeof plain === "object") {
+      if (worldRow) {
+        // v1.x side row plus a plain copy (migration pending): both are the same world.
+        return plain;
+      }
+      return plain;
+    }
+    if (worldRow) {
+      const payload = decryptWbworldBuffer(Buffer.from(worldRow.world));
+      return payload?.studioState ?? null;
+    }
+  } catch { /* table may not exist yet on first boot */ }
+  return null;
+}
 
 export function flattenGame(row: any, opts?: { includeWorld?: boolean; studioState?: any }): any {
   if (!row) return null;
@@ -143,19 +169,7 @@ export async function getGame(gameId: string) {
   try {
     const row = await prisma.game.findUnique({ where: { id: gameId } });
     if (!row) return null;
-    // v2.0: the world is plain JSON in extra_data. Rows saved by the v1.x
-    // encrypted format (not yet migrated) are decrypted here on read so
-    // every reader gets the same plain studioState shape.
-    let studioState: any = (row.extraData as any)?.studioState ?? null;
-    if (!studioState) {
-      try {
-        const worldRow = await prisma.gameWorld.findUnique({ where: { gameId }, select: { world: true } });
-        if (worldRow) {
-          const payload = decryptWbworldBuffer(Buffer.from(worldRow.world));
-          studioState = payload?.studioState ?? null;
-        }
-      } catch { /* table may not exist yet on first boot */ }
-    }
+    const studioState = await loadStudioState(gameId, row.extraData as any);
     return flattenGame(row, { includeWorld: true, studioState });
   } catch {
     return null;
@@ -241,7 +255,11 @@ export async function createGameRecord(gameData: any) {
   // into extra_data, so a stale copy inside extra_data could shadow the real
   // column on every later read. Columns are columns; extra_data is extras.
   for (const k of GAME_TOP_LEVEL_FIELDS) delete rest[k];
+  // v1.3.0: the world lives compressed in game_worlds, never inside
+  // extra_data (the spread below used to copy it back in).
+  delete rest.studioState;
 
+  // The row and the world are written as ONE unit.
   const row = {
     id,
     name: gameData.name || "",
@@ -251,13 +269,18 @@ export async function createGameRecord(gameData: any) {
     extraData: {
       ...worldMeta,
       public: isPublic ?? worldMeta.public,
-      ...(studioState ? { studioState } : {}),
       ...rest,
     } as any,
   };
+  const packed = studioState ? packWorld(studioState) : null;
 
   try {
-    const created = await prisma.game.create({ data: row });
+    const created = await fastStoreTx(async () => {
+      if (packed) {
+        await prisma.gameWorld.create({ data: { gameId: id, world: packed, bytesLen: packed.length } });
+      }
+      return prisma.game.create({ data: row });
+    });
     return flattenGame(created, { includeWorld: true, studioState });
   } catch (e: any) {
     console.error("[db] createGameRecord error:", e.message);
@@ -296,25 +319,32 @@ export async function updateGameRecord(gameId: string, updates: any) {
   // extra_data as we merge. Legacy poisoned rows self-clean on first update.
   const mergedExtras = { ...((existingRow?.extraData as any) || {}), ...extraDataUpdates };
   for (const k of GAME_TOP_LEVEL_FIELDS) delete mergedExtras[k];
-  // v2.0: a republish replaces the world (plain). When the update does
-  // not carry a world, the old one must SURVIVE the extra-data merge.
-  if (newStudioState) mergedExtras.studioState = newStudioState;
+  // v1.3.0: the world never lives in extra_data any more. A plain copy
+  // left by v2.0 is dropped here (the side row is written first, below).
+  const hadPlain = mergedExtras.studioState;
+  delete mergedExtras.studioState;
+  delete mergedExtras.primitives;
   const newExtraData = mergedExtras;
 
   try {
-    const updated = await prisma.game.update({
-      where: { id: gameId },
-      data: { ...topLevelUpdates, extraData: newExtraData as any },
+    const packed = newStudioState ? packWorld(newStudioState) : null;
+    const worldForReply = newStudioState ?? hadPlain ?? null;
+    const updated = await fastStoreTx(async () => {
+      if (packed) {
+        // World first, then the row: if anything stops in between, the
+        // newest world is the one readers see.
+        await prisma.gameWorld.upsert({
+          where: { gameId },
+          create: { gameId, world: packed, bytesLen: packed.length },
+          update: { world: packed, bytesLen: packed.length },
+        });
+      }
+      return prisma.game.update({
+        where: { id: gameId },
+        data: { ...topLevelUpdates, extraData: newExtraData as any },
+      });
     });
-    // v2.0: any legacy encrypted side-row is obsolete once a plain world
-    // exists in extra_data (also keeps rows from growing twice).
-    if (newStudioState) {
-      await prisma.gameWorld.deleteMany({ where: { gameId } }).catch(() => {/* best-effort */});
-    }
-    return flattenGame(updated, {
-      includeWorld: true,
-      studioState: newStudioState ?? ((newExtraData as any).studioState ?? null),
-    });
+    return flattenGame(updated, { includeWorld: true, studioState: worldForReply });
   } catch (e: any) {
     console.error("[db] updateGameRecord error:", e.message);
     throw e;
@@ -340,7 +370,7 @@ export async function deleteGameRecord(gameId: string) {
   }
 }
 
-// ─────────────────────── NOTIFICATIONS ───────────────────────
+// NOTIFICATIONS
 
 export async function createNotification(
   username: string,
@@ -408,8 +438,10 @@ export async function getNotifications(username: string) {
       from: n.fromUser || "", read: n.read,
       timestamp: n.timestamp instanceof Date ? n.timestamp.toISOString() : n.timestamp,
     }));
-  } catch {
-    return [];
+  } catch (e) {
+    // Not []: an empty list is indistinguishable from "no notifications",
+    // and clients would drop the inbox they already show.
+    throw e;
   }
 }
 
@@ -422,44 +454,7 @@ export async function markNotificationsRead(username: string) {
   return { success: true };
 }
 
-// ─────────────────────────── DMs ─────────────────────────────
-
-export async function saveDMMessage(from: string, to: string, content: string) {
-  const id = randomBytes(8).toString("hex");
-  const conversationKey = [from, to].sort().join("_");
-  const message = {
-    id, from, to, conversationKey,
-    content: cleanText(sanitizeString(content, 1000)),
-  };
-  try {
-    await prisma.dm.create({ data: message });
-  } catch (e: any) {
-    console.error("[db] saveDMMessage error:", e.message);
-  }
-  return {
-    id, from, to,
-    content: message.content,
-    timestamp: new Date().toISOString(),
-  };
-}
-
-export async function getDMMessages(user1: string, user2: string) {
-  const conversationKey = [user1, user2].sort().join("_");
-  try {
-    const rows = await prisma.dm.findMany({
-      where: { conversationKey },
-      orderBy: { timestamp: "asc" },
-    });
-    return rows.map((m) => ({
-      id: m.id, from: m.from, to: m.to, content: m.content,
-      timestamp: m.timestamp instanceof Date ? m.timestamp.toISOString() : m.timestamp,
-    }));
-  } catch {
-    return [];
-  }
-}
-
-// ──────────────────── TRANSACTION LOGS ───────────────────────
+// TRANSACTION LOGS
 
 export interface TransactionInput {
   type: "purchase" | "refund" | "reward" | "transfer" | "admin_adjust";
@@ -495,31 +490,7 @@ export async function logTransaction(t: TransactionInput): Promise<void> {
   }
 }
 
-export async function getTransactionLogs(username?: string, date?: string): Promise<any[]> {
-  const dateStr = date || new Date().toISOString().split("T")[0];
-  try {
-    const target = new Date(dateStr + "T00:00:00.000Z");
-    const rows = await prisma.transactionLog.findMany({
-      where: {
-        logDate: { gte: target, lt: new Date(target.getTime() + 24 * 60 * 60 * 1000) },
-        ...(username ? { username } : {}),
-      },
-      orderBy: { timestamp: "desc" },
-    });
-    return rows.map((r) => ({
-      id: r.id,
-      timestamp: r.timestamp instanceof Date ? r.timestamp.toISOString() : r.timestamp,
-      type: r.type, username: r.username,
-      itemId: r.itemId || undefined,
-      amount: r.amount, balanceBefore: r.balanceBefore, balanceAfter: r.balanceAfter,
-      description: r.description, performedBy: r.performedBy,
-    }));
-  } catch {
-    return [];
-  }
-}
-
-// ───────────────────────── FRIENDS ───────────────────────────
+// FRIENDS
 // Ported from file-db.ts friend operations (arrays on user rows).
 
 export async function sendFriendRequest(from: string, to: string) {
@@ -642,7 +613,7 @@ export async function removeFriend(username: string, friend: string) {
   return { success: true };
 }
 
-// ──────────────────────── CLEANUP ────────────────────────────
+// CLEANUP
 
 export async function runCleanup(): Promise<any> {
   const result: any = {
@@ -658,6 +629,9 @@ export async function runCleanup(): Promise<any> {
 
   try { result.readNotificationsDeleted = await prisma.notification.deleteMany({ where: { read: true, timestamp: { lt: sevenDaysAgo } } }).then(r => r.count); } catch (e: any) { result.errors.push(`Read notifications: ${e.message}`); }
   try { result.notificationsDeleted = await prisma.notification.deleteMany({ where: { timestamp: { lt: thirtyDaysAgo } } }).then(r => r.count); } catch (e: any) { result.errors.push(`Notifications: ${e.message}`); }
+  // The direct-message feature was removed. Its tables stay in the schema
+  // (a schema change would be a destructive sync on the laptop), so old rows
+  // are still purged here and when an account is deleted.
   try { result.dmMessagesDeleted = await prisma.dm.deleteMany({ where: { timestamp: { lt: ninetyDaysAgo } } }).then(r => r.count); } catch (e: any) { result.errors.push(`DMs: ${e.message}`); }
   try { result.chatMessagesDeleted = await prisma.message.deleteMany({ where: { timestamp: { lt: ninetyDaysAgo } } }).then(r => r.count); } catch (e: any) { result.errors.push(`Messages: ${e.message}`); }
   try { result.rateLimitsDeleted = await prisma.rateLimit.deleteMany({ where: { windowStart: { lt: oneHourAgo } } }).then(r => r.count); } catch (e: any) { result.errors.push(`Rate limits: ${e.message}`); }

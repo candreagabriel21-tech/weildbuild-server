@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, v6.2.6 jump animation latch test (client-owned)
-// ═══════════════════════════════════════════════════════════════════
 // Regression test for "when you jump, the animation and sound plays once
 // when you jump and once when you hit the ground":
 //
@@ -28,7 +26,7 @@ const JUMP_SPEED = 11.5;   // studs/s
 const GRAVITY = 35;         // studs/s²
 
 function main(): void {
-  // ── 1. One full hop: impulse -> rise -> apex -> fall -> landing ──
+  // 1. One full hop: impulse -> rise -> apex -> fall -> landing
   {
     const latch = createJumpLatch();
     // Start grounded; the impulse fires onJump() exactly once.
@@ -69,7 +67,7 @@ function main(): void {
     console.log('✓ one hop = exactly one rising edge + one falling edge');
   }
 
-  // ── 2. The falling edge lands AT THE GROUND, not at the apex ──
+  // 2. The falling edge lands AT THE GROUND, not at the apex
   {
     const latch = createJumpLatch();
     latch.onJump();
@@ -89,7 +87,7 @@ function main(): void {
     console.log('✓ the falling edge fires at the ground (grace honored)');
   }
 
-  // ── 3. A second hop re-arms the latch ──
+  // 3. A second hop re-arms the latch
   {
     const latch = createJumpLatch();
     latch.onJump();

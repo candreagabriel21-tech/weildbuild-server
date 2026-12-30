@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // Terrain Brushes - paint-based terrain editing
-// ═══════════════════════════════════════════════════════════════════
 
 import { TerrainHeightmap, paintCell } from './generator';
 
@@ -35,13 +33,13 @@ export const BRUSH_LABELS: Record<BrushType, string> = {
 };
 
 export const BRUSH_DESCRIPTIONS: Record<BrushType, string> = {
-  raise: 'Raise terrain - adds height in a circular area',
-  lower: 'Lower terrain - removes height in a circular area',
-  smooth: 'Smooth - averages heights toward the local mean',
-  flatten: 'Flatten - pulls terrain toward a target height',
-  erode: 'Erode - aggressive terrain equalization (stronger than smooth)',
-  sculpt: 'Sculpt - sharp, narrow raise for detail work',
-  paint: 'Paint - changes the surface color of terrain cells',
+  raise: 'Raise terrain: adds height in a circular area',
+  lower: 'Lower terrain: removes height in a circular area',
+  smooth: 'Smooth: averages heights toward the local mean',
+  flatten: 'Flatten: pulls terrain toward a target height',
+  erode: 'Erode: aggressive terrain equalization (stronger than smooth)',
+  sculpt: 'Sculpt: sharp, narrow raise for detail work',
+  paint: 'Paint: changes the surface color of terrain cells',
 };
 
 /**
@@ -75,7 +73,7 @@ export function applyBrush(
   const z0 = Math.max(0, Math.floor(centerGz - radiusCells));
   const z1 = Math.min(heightmap.length - 1, Math.ceil(centerGz + radiusCells));
 
-  // ── Paint brush: modifies paintColors, not heights ──
+  // Paint brush: modifies paintColors, not heights
   if (brush.type === 'paint') {
     const paintColor = brush.paintColor || '#ffffff';
     let result = heightmap;
@@ -97,7 +95,7 @@ export function applyBrush(
     return result;
   }
 
-  // ── Height-modifying brushes ──
+  // Height-modifying brushes
   const newHeights = new Float32Array(heightmap.heights);
 
   for (let x = x0; x <= x1; x++) {

@@ -1,24 +1,22 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /admin routes (faithful port of the Next.js
 // admin backup + admin cleanup API routes). Backups now dump the
-// full Prisma database and upload to Backblaze B2 (was Dropbox).
-// ═══════════════════════════════════════════════════════════
+// full Prisma database and writes it to the laptop's backups folder.
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../db/client";
 import { runCleanup, trimUserNotificationArrays, createNotification } from "../../db/data";
 import { sanitizeString } from "../../db/users";
-import { config } from "../../shared/config";
+import { config, SERVER_VERSION } from "../../shared/config";
 import { safeHandler, validateBody } from "../../shared/http";
 import { attachUser, requireAdmin, originOk } from "../middleware";
-import { uploadBackup } from "../../b2/b2";
+import { uploadBackup, isB2Configured } from "../../b2/b2";
 import { getEffectiveSettings, saveSettings, EffectiveSettings } from "../../db/settings";
 import { listInstancesDetailed, sweepStale } from "../../db/instances";
 import { deleteUserSessions } from "../../db/sessions";
 
 export const adminRouter = Router();
 
-// ─── v1.4.7: instant moderation push ───
+// v1.4.7: instant moderation push
 // After a warn/ban lands in the database, tell the Realtime server so the
 // player's OPEN app gets the pop-up immediately (no polling delay). Fire
 // and forget: a Realtime hiccup must never fail the moderation action
@@ -46,7 +44,7 @@ function pushModerationToRealtime(payload: {
     .finally(() => clearTimeout(timer));
 }
 
-// ─── v1.9.0: announcement push ───
+// v1.9.0: announcement push
 // After announcement notifications are saved, tell the Realtime server so
 // every ONLINE recipient gets the small toast + letter instantly (offline
 // players find the letter in their notification inbox on next login). Fire
@@ -101,10 +99,10 @@ adminRouter.get("/backup", safeHandler(async (req, res) => {
   if (!admin) return;
 
   return res.json({
-    message: "Use POST to trigger a backup. Backups are uploaded to Backblaze B2.",
-    b2Configured: !!(config.b2.keyId && config.b2.applicationKey),
+    message: "Use POST to trigger a backup. The backup file is written to the laptop's storage through the bridge.",
+    storageConfigured: isB2Configured(),
     tablesBackedUp: Object.keys(BACKUP_DUMPERS),
-    note: "Backups include password hashes, keep your B2 keys secret!",
+    note: "Backups include password hashes, keep them private!",
   });
 }));
 
@@ -170,7 +168,7 @@ adminRouter.post("/backup", safeHandler(async (req, res) => {
       });
     }
 
-    console.log(`[backup] Success! Uploaded ${filename} (${totalBytes} bytes) to B2 key ${uploadResult.key}`);
+    console.log(`[backup] Success! Uploaded ${filename} (${totalBytes} bytes) to storage key ${uploadResult.key}`);
     return res.json({
       triggeredBy: admin,
       success: true,
@@ -230,9 +228,7 @@ adminRouter.post("/cleanup", safeHandler(async (req, res) => {
   }
 }));
 
-// ═══════════════════════════════════════════════════════════
 // v1.3, WB Admin CTRL support: settings + one-click overview
-// ═══════════════════════════════════════════════════════════
 
 
 // GET /admin/settings, the effective version gate + download links
@@ -292,14 +288,14 @@ adminRouter.put("/settings", safeHandler(async (req, res) => {
 
 // GET /admin/overview, ONE call with everything WB Admin CTRL shows:
 // counts, version gate, game hosts, live instances + player names,
-// recent DMs and open reports.
+// and open reports.
 adminRouter.get("/overview", safeHandler(async (req, res) => {
   const admin = await requireAdmin(req, res);
   if (!admin) return;
 
   await sweepStale();
 
-  const [userCount, gameCount, itemCount, sessionCount, openReports, hosts, instances, recentDms, recentGames, settings] =
+  const [userCount, gameCount, itemCount, sessionCount, openReports, hosts, instances, recentGames, settings] =
     await Promise.all([
       prisma.user.count(),
       prisma.game.count(),
@@ -308,7 +304,6 @@ adminRouter.get("/overview", safeHandler(async (req, res) => {
       prisma.report.count({ where: { status: "open" } }),
       prisma.serverHost.findMany({ orderBy: { priority: "asc" } }),
       listInstancesDetailed(),
-      prisma.dm.findMany({ orderBy: { timestamp: "desc" }, take: 50 }),
       prisma.game.findMany({ select: { id: true, name: true, creator: true, plays: true }, take: 200 }),
       getEffectiveSettings(),
     ]);
@@ -319,7 +314,7 @@ adminRouter.get("/overview", safeHandler(async (req, res) => {
   return res.json({
     fetchedBy: admin,
     server: {
-      version: "1.3.0",
+      version: SERVER_VERSION,
       uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     },
@@ -342,17 +337,10 @@ adminRouter.get("/overview", safeHandler(async (req, res) => {
       ...i,
       gameName: gameNameById.get(i.gameId)?.name || i.gameId,
     })),
-    recentDms: recentDms.map((d) => ({
-      id: d.id,
-      from: d.from,
-      to: d.to,
-      content: d.content,
-      timestamp: d.timestamp.toISOString(),
-    })),
   });
 }));
 
-// ─────────────── v1.4: Player moderation ───────────────
+// v1.4: Player moderation
 // GET /admin/users?search=, player list for the Admin tab (v13.9 client).
 // Returns the exact AdminUserRow shape the client renders: username,
 // admin_role, banned, warnings, created, last_login. 50 most recent by
@@ -402,7 +390,7 @@ const moderateSchema = z.object({
 //           player's sessions so an active login is kicked out instantly.
 //   unban:  clears the ban flag and notifies.
 //   delete: (v1.4.4) PERMANENTLY removes the account and every trace:
-//           sessions, notifications, their games, DMs, chat messages,
+//           sessions, notifications, their games,
 //           rate limits, transaction logs, reports by/about them, and
 //           their name out of everyone's friends/requests/blocked lists
 //           and live game instances. Requires confirm = exact username.
@@ -477,7 +465,7 @@ adminRouter.post("/moderate", safeHandler(async (req, res) => {
     return res.json({ success: true, username, banned: { is_banned: true, reason: reason.trim(), ...(until ? { until } : {}) } });
   }
 
-  // ─── v1.9.0: admin role management (TOP ADMIN ONLY) ───
+  // v1.9.0: admin role management (TOP ADMIN ONLY)
   //   make_admin:    promote a regular player to "admin"
   //   remove_admin:  demote an "admin" back to "player"
   // Rails (beyond the general ones above):
@@ -535,7 +523,7 @@ adminRouter.post("/moderate", safeHandler(async (req, res) => {
   return res.json({ success: true, username, banned: { is_banned: false, reason: "" } });
 }));
 
-// ─── v1.4.4: DELETE a user account (full cascade) ───
+// v1.4.4: DELETE a user account (full cascade)
 // Mounted on the same router as a dedicated route so the moderate schema
 // stays lean; same admin rails as /moderate.
 const deleteSchema = z.object({
@@ -612,9 +600,7 @@ adminRouter.post("/delete-user", safeHandler(async (req, res) => {
   return res.json({ success: true, deleted: username, gamesRemoved: games.count, cleanedFrom: others.length });
 }));
 
-// ═══════════════════════════════════════════════════════════
 // v1.9.0, Announcements ("WeildBuild Updates")
-// ═══════════════════════════════════════════════════════════
 // TOP ADMIN ONLY. Writes a "letter" to one, several or ALL players:
 //   • every recipient gets an "announcement" notification in their inbox
 //     (the full message + optional title survive there)

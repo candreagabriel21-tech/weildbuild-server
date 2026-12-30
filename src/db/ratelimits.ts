@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild DB, rate limiting (ported from security.ts)
-// ═══════════════════════════════════════════════════════════
 import { prisma } from "./client";
 import { RATE_LIMITS } from "../shared/constants";
 

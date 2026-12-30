@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeLua - the runtime: scheduler + `welu` world API + event dispatch
-// ═══════════════════════════════════════════════════════════════════
 // One WeluRuntime instance runs while the game plays (same lifecycle as
 // the WeildCode engine: started/stopped by PhysicsSimulation / the
 // toolbar's stop paths). Every user script runs as a "thread" - a JS
@@ -27,7 +25,7 @@ import type { PlayerEffect } from '../weildcode-engine';
 import { installWeLua2 } from '../welu2/studio';
 import { visualBus, hostWindow } from './sandbox/env';
 
-// ─── Threads (one per running script invocation) ───
+// Threads (one per running script invocation)
 
 interface WeluThread {
   id: number;
@@ -121,7 +119,7 @@ class WeluRuntime {
   private windowBound = false;
   private windowHandlers: Array<[string, EventListener]> = [];
 
-  // ─── multiplayer authority ───
+  // multiplayer authority
   // TRUE on singleplayer/Test Play and on the gamehost (the authority).
   // FALSE on clients in server-authoritative multiplayer: their scripts
   // still RUN (player-only code executes on the player's own machine -
@@ -158,7 +156,7 @@ class WeluRuntime {
     this.localUsername = name || 'Player';
   }
 
-  // ─── lifecycle ───
+  // lifecycle
 
   start(): void {
     if (this.running) return;
@@ -322,7 +320,7 @@ class WeluRuntime {
     return undefined;
   }
 
-  // ─── scheduler ───
+  // scheduler
 
   /** Browsers tick on rAF; the gamehost (Node) falls back to setTimeout. */
   private scheduleNext(): void {
@@ -482,7 +480,7 @@ class WeluRuntime {
     }
   }
 
-  // ─── event dispatch (called from the same places the rule engine hears) ───
+  // event dispatch (called from the same places the rule engine hears)
 
   handleClick(partId: string, actor?: string): void {
     if (!this.running) return;
@@ -568,7 +566,7 @@ class WeluRuntime {
     for (const fn of this.droppedHandlers) this.invokeCallback(fn, [itemName], 'onDropped');
   }
 
-  // ─── part handles ───
+  // part handles
 
   private partHandle(partId: string): LuaTable {
     let handle = this.handleCache.get(partId);
@@ -734,7 +732,7 @@ class WeluRuntime {
     }
   }
 
-  // ─── helpers used by handles ───
+  // helpers used by handles
 
   private clonePart(partId: string, offset: Vector3 | null): StudioPart | null {
     if (!this.canWriteWorld()) return null;
@@ -823,7 +821,7 @@ class WeluRuntime {
     store.addJoint(joint);
   }
 
-  // ─── the welu API ───
+  // the welu API
 
   private installWeluApi(ip: LuaInterpreter): void {
     const runtime = this;
@@ -843,7 +841,7 @@ class WeluRuntime {
       welu.set(name, { nativeGen: (ip2, args) => impl(ip2, stripSelf(welu, args)) } as unknown as LuaFunction);
     };
 
-    // ── util ──
+    // util
     genFn('wait', function* (ip2, args) {
       const secs = Math.max(0.01, Math.min(60, ip2.toNumber(args[0] ?? 0.1)));
       yield { type: 'wait', seconds: secs };
@@ -854,7 +852,7 @@ class WeluRuntime {
       useStudioStore.getState().addConsoleMessage('info', args.map((a) => ip2.toString(a)).join(' '));
     });
 
-    // ── screen message / sound ──
+    // screen message / sound
     fn('message', (ip2, args) => {
       const text = ip2.toString(args[0] ?? '');
       if (!text) return;
@@ -880,7 +878,7 @@ class WeluRuntime {
       void playSound(name, volume);
     });
 
-    // ── threads + timers + vector helpers (the "do almost anything" kit) ──
+    // threads + timers + vector helpers (the "do almost anything" kit)
     fn('spawn', (ip2, args) => {
       const cb = args[0];
       if (!ip2.isCallable(cb) || this.threads.length >= MAX_THREADS) return;
@@ -952,7 +950,7 @@ class WeluRuntime {
       return vecToTable(np);
     });
 
-    // ── screen UI control (Buttons / Signs / Text / Panels by name) ──
+    // screen UI control (Buttons / Signs / Text / Panels by name)
     const resolveUiPart = (ip2b: LuaInterpreter, v: LuaValue): string | null => {
       if (v instanceof LuaTable) {
         const pid = v.get('__wbPartId');
@@ -993,7 +991,7 @@ class WeluRuntime {
     });
     welu.set('hud', hud);
 
-    // ── context + finding parts ──
+    // context + finding parts
     fn('this', () => {
       const partId = this.currentScriptPartId;
       return partId ? this.partHandle(partId) : null;
@@ -1027,7 +1025,7 @@ class WeluRuntime {
       return out;
     });
 
-    // ── creating parts ──
+    // creating parts
     fn('create', (ip2, args) => {
       if (!runtime.canWriteWorld()) return null; // clients: server-only world writes
       const opts = args[0];
@@ -1065,7 +1063,7 @@ class WeluRuntime {
       return this.partHandle(part.id);
     });
 
-    // ── explosion ──
+    // explosion
     fn('explode', (ip2, args) => {
       if (!runtime.canWriteWorld()) return; // clients: the server owns explosions
       const v = tableToVec(args[0]) ?? { x: 0, y: 0, z: 0 };
@@ -1074,7 +1072,7 @@ class WeluRuntime {
       useStudioStore.getState().createExplosion(v, radius, pressure);
     });
 
-    // ── variables (shared with block rules) ──
+    // variables (shared with block rules)
     fn('getVar', (ip2, args) => {
       const name = ip2.toString(args[0] ?? '');
       const v = useStudioStore.getState().globalVariables[name];
@@ -1090,7 +1088,7 @@ class WeluRuntime {
       useStudioStore.getState().setGlobalVariable(name, storeValue);
     });
 
-    // ── world settings ──
+    // world settings
     // Virtual properties on the welu table (gravity / timeOfDay / weather)
     // dispatched through one metatable - reads hit the store, writes go back.
     const propHooks = new Map<string, { get: () => LuaValue; set: (v: number | string) => void }>();
@@ -1132,7 +1130,7 @@ class WeluRuntime {
     } } as LuaFunction);
     welu.metatable = weluMeta;
 
-    // ── camera ──
+    // camera
     const camera = new LuaTable();
     const camFn = (name: string, impl: (ip2: LuaInterpreter, args: LuaValue[]) => void) => {
       camera.set(name, { native: (ip2, args) => impl(ip2, stripSelf(camera, args)) } as LuaFunction);
@@ -1164,7 +1162,7 @@ class WeluRuntime {
     });
     welu.set('camera', camera);
 
-    // ── player ──
+    // player
     const player = new LuaTable();
     const playerMeta = new LuaTable();
     playerMeta.set('__index', { native: (ip2: LuaInterpreter, args: LuaValue[]): LuaValue => {
@@ -1228,13 +1226,13 @@ class WeluRuntime {
     playerFn('removeItem', (ip2, args) => runtime.inventoryApiCall('remove', ip2.toString(args[0] ?? '')));
     welu.set('player', player);
 
-    // ── items ──
+    // items
     fn('giveItem', (ip2, args) => runtime.inventoryApiCall('give', ip2.toString(args[0] ?? '')));
     fn('removeItem', (ip2, args) => runtime.inventoryApiCall('remove', ip2.toString(args[0] ?? '')));
     fn('dropItem', (ip2, args) => runtime.inventoryApiCall('drop', ip2.toString(args[0] ?? '')));
     fn('inventoryNames', () => runtime.inventoryApiCall('names', ''));
 
-    // ── events ──
+    // events
     const register = (
       list: Array<{ partId: string | null; fn: LuaValue }>,
       ip2: LuaInterpreter,
@@ -1291,7 +1289,7 @@ class WeluRuntime {
     welu.set('onDropped', { native: simple(this.droppedHandlers) } as LuaFunction);
   }
 
-  // ─── player property bridge ───
+  // player property bridge
 
   private readPlayerProperty(key: string): LuaValue {
     const st = useStudioStore.getState();
@@ -1335,7 +1333,7 @@ class WeluRuntime {
     this.handlePlayerDamaged(this.localUsername, amount, healthAfter);
   }
 
-  // ─── player effects (multiplayer routing) ───
+  // player effects (multiplayer routing)
 
   /**
    * Run a player-targeting change. On the GAMEHOST (server-authoritative
@@ -1358,7 +1356,7 @@ class WeluRuntime {
     localMut();
   }
 
-  // ─── inventory API (late-bound to the player-inventory manager) ───
+  // inventory API (late-bound to the player-inventory manager)
 
   private inventoryApiCall(op: 'give' | 'remove' | 'drop' | 'names', name: string): LuaValue | LuaValue[] {
     const inv = (globalThis as any).__wbPlayerInventory as {
@@ -1383,7 +1381,7 @@ class WeluRuntime {
   }
 }
 
-// ─── small helpers ───
+// small helpers
 
 /** Lua colon calls (obj:fn(a)) compile to obj.fn(obj, a): a native
  * reached through a table sees the OWNER TABLE as args[0]. Strip it so

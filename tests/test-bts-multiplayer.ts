@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, BUILD TO SURVIVE MULTIPLAYER E2E (v7.1 pass 12, fix 3)
-// ═══════════════════════════════════════════════════════════════════
 // Full-stack test of the pre-added game's multiplayer rooms against the
 // REAL compiled gamehost:
 //
@@ -74,8 +72,8 @@ function blockRecord(id: string, cx: number, cy: number, cz: number) {
 async function main() {
   ({ signSessionToken } = await import("../src/shared/jwt"));
 
-  // ── 1. Stub Main: BTS rooms never fetch a world, but the host still
-  //    registers + heartbeats with Main at boot. ──
+  // 1. Stub Main: BTS rooms never fetch a world, but the host still
+  // registers + heartbeats with Main at boot.
   const stubMain = createServer((req, res) => {
     const url = new URL(req.url || '/', `http://localhost:${STUB_MAIN_PORT}`);
     if (url.pathname === '/internal/hosts/register' || url.pathname === '/internal/hosts/heartbeat') {
@@ -88,7 +86,7 @@ async function main() {
   await new Promise<void>((r) => stubMain.listen(STUB_MAIN_PORT, r));
   console.log(`✓ stub Main listening on :${STUB_MAIN_PORT}`);
 
-  // ── 2. Boot the REAL gamehost (compiled dist) ──
+  // 2. Boot the REAL gamehost (compiled dist)
   const gamehost = spawn('node', [join(__dirname, '..', 'dist', 'gamehost', 'index.js')], {
     env: {
       ...process.env,
@@ -121,7 +119,7 @@ async function main() {
   console.log(`✓ gamehost listening on :${GAMEHOST_PORT}`);
 
   try {
-    // ── 3. Create a BTS instance the way Main now does for preadded ids ──
+    // 3. Create a BTS instance the way Main now does for preadded ids
     const createRes = await fetch(`http://localhost:${GAMEHOST_PORT}/internal/instances`, {
       method: 'POST',
       headers: { 'x-internal-token': INTERNAL_TOKEN, 'content-type': 'application/json' },
@@ -131,8 +129,8 @@ async function main() {
     const { instanceId } = (await createRes.json()) as { instanceId: string };
     console.log(`✓ BTS instance created: ${instanceId}`);
 
-    // ── 4. Alice joins; the bts:state keyframe arrives (build phase) and
-    //    her game:state entry relays with full hp. ──
+    // 4. Alice joins; the bts:state keyframe arrives (build phase) and
+    // her game:state entry relays with full hp.
     const alice: Socket = io(`http://localhost:${GAMEHOST_PORT}`, {
       transports: ['websocket'], auth: { token: await signSessionToken('Alice') }, reconnection: false,
     });
@@ -152,7 +150,7 @@ async function main() {
     assert.ok(aEntry.position, 'alice position entry present');
     console.log('✓ game:state roster relay for the BTS room (hp 100)');
 
-    // ── 5. Alice reports standing in plot1, then claims it ──
+    // 5. Alice reports standing in plot1, then claims it
     //    plot1: x 4..49, z -48.5..-3.5 (centre 26.5, -26).
     alice.emit('game:pstate', { instanceId, x: 26.5, y: 0.5, z: -26, yaw: 0, walking: false, jumping: false, sprint: false });
     await sleep(300); // let the report land before the claim
@@ -169,7 +167,7 @@ async function main() {
     assert.ok(!stillOnly1.claims.plot3, 'remote plot claim rejected (not standing there)');
     console.log('✓ remote plot claim rejected');
 
-    // ── 6. Alice places a block on her plot; it rides partUpdates ──
+    // 6. Alice places a block on her plot; it rides partUpdates
     const blockA = blockRecord('bts_placed_e2e_a1', 10, 1.125, -10);
     alice.emit('bts:action', { instanceId, kind: 'place', part: blockA });
     const placedSnap: any = await waitEvent(alice, 'game:state',
@@ -182,8 +180,8 @@ async function main() {
     await sleep(600);
     // (nothing to observe directly; the next joiner's keyframe is the proof)
 
-    // ── 7. Bob joins late: his join keyframe carries Alice's block AND
-    //    the claim state. ──
+    // 7. Bob joins late: his join keyframe carries Alice's block AND
+    // the claim state.
     const bob: Socket = io(`http://localhost:${GAMEHOST_PORT}`, {
       transports: ['websocket'], auth: { token: await signSessionToken('Bob') }, reconnection: false,
     });
@@ -196,7 +194,7 @@ async function main() {
     assert.ok(bobBts, 'bob sees the claim state');
     console.log('✓ late joiner sync: blocks + claims in the join keyframe');
 
-    // ── 8. Ownership rules: Bob cannot build on Alice's plot ──
+    // 8. Ownership rules: Bob cannot build on Alice's plot
     bob.emit('bts:action', { instanceId, kind: 'place', part: blockRecord('bts_placed_e2e_b_steal', 12, 1.125, -12) });
     await sleep(700);
     const noSteal: any = await waitEvent(bob, 'game:state', (m: any) => Array.isArray(m.players), 8000);
@@ -212,7 +210,7 @@ async function main() {
       "bob's break of alice's block was rejected");
     console.log("✓ ownership: bob cannot break alice's block");
 
-    // ── 9. Bob claims plot2 (standing there) and builds successfully ──
+    // 9. Bob claims plot2 (standing there) and builds successfully
     bob.emit('game:pstate', { instanceId, x: 26.5, y: 0.5, z: 26.5, yaw: 0, walking: false, jumping: false, sprint: false });
     await sleep(300);
     bob.emit('bts:action', { instanceId, kind: 'claim', plotId: 'plot2' });
@@ -224,7 +222,7 @@ async function main() {
     assert.ok(bPlaced, "bob's block on his own plot broadcast to alice");
     console.log('✓ bob claimed plot2 + built on it (broadcast to alice)');
 
-    // ── 10. Alice rotates then breaks her own block ──
+    // 10. Alice rotates then breaks her own block
     alice.emit('bts:action', { instanceId, kind: 'rotate', id: 'bts_placed_e2e_a1', rotation: { x: 0, y: 90, z: 0 } });
     await waitEvent(bob, 'game:state',
       (m: any) => Array.isArray(m.partUpdates) && m.partUpdates.some((p: any) => p.id === 'bts_placed_e2e_a1' && p.rotation && p.rotation.y === 90), 10000);
@@ -235,14 +233,14 @@ async function main() {
       (m: any) => Array.isArray(m.partUpdates) && m.partUpdates.some((p: any) => p.id === 'bts_placed_e2e_a1' && p.deleted), 10000);
     console.log('✓ break broadcast ({ id, deleted: true })');
 
-    // ── 11. The build timer advances server-side ──
+    // 11. The build timer advances server-side
     const t1: any = await waitEvent(alice, 'bts:state', (m: any) => typeof m.buildTimer === 'number', 8000);
     await sleep(1300);
     const t2: any = await waitEvent(alice, 'bts:state', (m: any) => typeof m.buildTimer === 'number' && m.buildTimer < t1.buildTimer, 8000);
     assert.ok(t2.buildTimer < t1.buildTimer, `timer advanced (${t1.buildTimer.toFixed(1)} -> ${t2.buildTimer.toFixed(1)})`);
     console.log(`✓ server-side phase timer advancing (${t1.buildTimer.toFixed(1)} -> ${t2.buildTimer.toFixed(1)})`);
 
-    // ── 12. Bob sees Alice's reported position in his relays ──
+    // 12. Bob sees Alice's reported position in his relays
     const bobSeesAlice: any = await waitEvent(bob, 'game:state',
       (m: any) => m.players?.some((p: any) => p.username === 'Alice' && Math.abs(p.position[0] - 26.5) < 0.01), 10000).catch(() => null);
     assert.ok(bobSeesAlice, 'bob sees alice at her reported plot1 position');

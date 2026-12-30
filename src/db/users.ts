@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild DB, users + passwords (ported 1:1 from file-db.ts)
-// ═══════════════════════════════════════════════════════════
 // The password algorithm is IDENTICAL to the original app, so
 // existing accounts (including the seeded WeildBuild admin) keep
 // working after the migration to the new servers.
@@ -10,7 +8,7 @@ import { prisma } from "./client";
 import { ALLOWED_USER_UPDATES, ADMIN_ONLY_FIELDS } from "../shared/constants";
 import { isGuestName, isReservedName, cleanText, smallJson } from "../shared/safety";
 
-// ─────────────────── Sanitization (ported) ───────────────────
+// Sanitization (ported)
 
 export function sanitizeString(input: string, maxLength: number = 200): string {
   if (!input) return "";
@@ -33,7 +31,7 @@ export function validateUsername(username: string): { valid: boolean; error?: st
   return { valid: true };
 }
 
-// ─────────────────── Password hashing (ported EXACTLY) ───────────────────
+// Password hashing (ported EXACTLY)
 
 export function simpleHash(password: string, salt: string): string {
   return createHash("sha256").update(password + salt).digest("hex");
@@ -68,7 +66,7 @@ export function verifyPassword(password: string, storedHash: string, salt: strin
   }
 }
 
-// ─────────────────── Field filtering (ported) ───────────────────
+// Field filtering (ported)
 
 export function stripSensitiveFields(user: any): any {
   const { password, salt, ...safe } = user;
@@ -96,7 +94,7 @@ export function filterUserUpdates(updates: any, isAdmin: boolean = false): any {
   return filtered;
 }
 
-// ─────────────────── Row ↔ API shape mapping ───────────────────
+// Row ↔ API shape mapping
 // The API response shape matches the original app exactly
 // (snake_case keys the client already expects).
 
@@ -175,7 +173,7 @@ function userToPrismaData(user: any, username: string) {
   };
 }
 
-// ─────────────────── Key protocol (ported) ───────────────────
+// Key protocol (ported)
 
 const KEY_CHARSET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const KEY_LENGTH = 8;
@@ -198,7 +196,7 @@ export async function getUniqueUserKey(): Promise<string> {
   return generateObjectKey();
 }
 
-// ─────────────────── User CRUD (ported) ───────────────────
+// User CRUD (ported)
 
 export async function getUser(username: string) {
   if (!username || username.includes("..") || username.includes("/") || username.includes("\\")) return null;
@@ -250,7 +248,7 @@ export async function getAllUsers() {
 
 export async function searchUsers(query: string) {
   try {
-    // Ported from Supabase .ilike, case-insensitive substring match
+    // case-insensitive substring match
     const rows = await prisma.user.findMany({
       where: { username: { contains: query, mode: "insensitive" } },
       take: 20,
@@ -261,7 +259,7 @@ export async function searchUsers(query: string) {
   }
 }
 
-// ─────────────────── FREE STARTER WARDROBE (simplification) ───────────────────
+// FREE STARTER WARDROBE (simplification)
 // Every NEW account now starts owning the entire basic wardrobe, every
 // shirt, every pair of pants, and the friendly face set (all free faces
 // plus the classics: Smile, Surprised Guy, Looking Up, Happy, Fury, Smug
@@ -391,7 +389,7 @@ export async function verifyLogin(username: string, password: string) {
   return { success: true, user };
 }
 
-// ─────────────────────────── GUESTS ───────────────────────────
+// GUESTS
 // Guests have NO account. Nothing is stored: a short-lived signed ticket
 // carries a "Guest-123456" name, and this builds their profile on demand.
 // purgeGuestUser / sweepStaleGuests below only clean up OLD guest rows.
@@ -448,6 +446,7 @@ export async function purgeGuestUser(username: string): Promise<{ deleted: boole
 
     const s1 = await prisma.session.deleteMany({ where: { username } }); rowsRemoved += s1.count;
     const s2 = await prisma.notification.deleteMany({ where: { username } }); rowsRemoved += s2.count;
+    // legacy rows of the removed direct-message feature (table kept in the schema)
     const s3 = await prisma.dm.deleteMany({ where: { OR: [{ from: username }, { to: username }] } }); rowsRemoved += s3.count;
     const s4 = await prisma.voteVote.deleteMany({ where: { username } }); rowsRemoved += s4.count;
     const s5 = await prisma.transactionLog.deleteMany({ where: { username } }); rowsRemoved += s5.count;

@@ -1,7 +1,8 @@
 // WeildBuild end-to-end smoke test against the locally running stack
 // (main :8765, realtime :8766, gamehost :8767). Run: node smoke-test.mjs
 // Covers: auth (register/guest/dup names), friends flow, invites (persisted
-// ids!), join by session id, public instance list, votes 404, chat filter.
+// ids!), join by session id, friend requests while in a game, public
+// instance list, votes 404, friend chat gone.
 const MAIN = "http://localhost:8765";
 const REALTIME = "http://localhost:8766";
 const { io } = await import("socket.io-client");
@@ -120,14 +121,70 @@ if (instanceId) {
   ok("join by session id lands in the same room", join2.status === 200 && join2.data?.instanceId === instanceId, `status ${join2.status} ${JSON.stringify(join2.data).slice(0,200)}`);
 }
 
-console.log("== votes removed, chat filtered ==");
+console.log("== realtime gate is configured ==");
+{
+  const h = await (await fetch(`${REALTIME}/health`)).json();
+  ok("realtime /health reports mainGate ok", h?.mainGate?.status === "ok", JSON.stringify(h?.mainGate));
+}
+
+console.log("== friend requests while a player is inside a game ==");
+{
+  // The browser keeps its realtime socket on while it plays (the game socket
+  // is a second connection to the game host). Reproduce both sides of the
+  // report "requests are not sent when anyone is in a game": the recipient
+  // in a game, then the sender in a game.
+  const D = `SmokeD${stamp}`;
+  const tokenC = regC.data?.sessionToken;
+  const regD = await api("/auth", { method: "POST", body: { action: "register", username: D, password: "testpass123" } });
+  const tokenD = regD.data?.sessionToken;
+  const placedD = await api("/instances/join", { method: "POST", token: tokenD, body: { gameId: "preadded-build-to-survive" } });
+  ok("player joins a game (placement)", placedD.status === 200 && !!placedD.data?.socketUrl, `status ${placedD.status} ${JSON.stringify(placedD.data).slice(0,120)}`);
+
+  const rtD = io(REALTIME, { transports: ["websocket"], auth: { token: tokenD } });
+  const rtC = io(REALTIME, { transports: ["websocket"], auth: { token: tokenC } });
+  const rtA = io(REALTIME, { transports: ["websocket"], auth: { token: tokenA } });
+  await Promise.all([rtD, rtC, rtA].map((s) => new Promise((r) => { s.on("connect", r); setTimeout(r, 4000); })));
+  rtD.emit("user:online", { username: D }); rtC.emit("user:online", { username: C }); rtA.emit("user:online", { username: A });
+
+  let game = null;
+  if (placedD.data?.socketUrl) {
+    game = io(placedD.data.socketUrl, { transports: ["websocket"], auth: { token: placedD.data.token } });
+    await new Promise((r) => { game.on("connect", () => { game.emit("game:join", { instanceId: placedD.data.instanceId }); r(); }); setTimeout(r, 4000); });
+  }
+  ok("player is connected to the game host", !!game?.connected);
+  await new Promise((r) => setTimeout(r, 500));
+
+  const waitEvent = (socket, event, ms) => new Promise((resolve) => {
+    const t = setTimeout(() => resolve(null), ms);
+    socket.once(event, (p) => { clearTimeout(t); resolve(p); });
+  });
+
+  // (1) the RECIPIENT is in the game
+  const gotByD = waitEvent(rtD, "friend:request", 4000);
+  const req1 = await api("/friends", { method: "POST", token: tokenC, body: { action: "request", from: C, to: D } });
+  rtC.emit("friend:request", { from: C, to: D });
+  const ev1 = await gotByD;
+  ok("request to a player in a game: API succeeds", req1.status === 200 && req1.data?.success, `status ${req1.status} ${JSON.stringify(req1.data).slice(0,120)}`);
+  ok("request to a player in a game: realtime push arrives", !!ev1 && ev1.from === C, JSON.stringify(ev1));
+  const inboxD = await api(`/notifications?username=${D}`, { token: tokenD });
+  ok("request to a player in a game: inbox row exists", Array.isArray(inboxD.data) && inboxD.data.some((n) => n.type === "friend_request" && n.from === C), `status ${inboxD.status}`);
+
+  // (2) the SENDER is in the game
+  const gotByA = waitEvent(rtA, "friend:request", 4000);
+  const req2 = await api("/friends", { method: "POST", token: tokenD, body: { action: "request", from: D, to: A } });
+  rtD.emit("friend:request", { from: D, to: A });
+  const ev2 = await gotByA;
+  ok("request from a player in a game: API succeeds", req2.status === 200 && req2.data?.success, `status ${req2.status} ${JSON.stringify(req2.data).slice(0,120)}`);
+  ok("request from a player in a game: realtime push arrives", !!ev2 && ev2.from === D, JSON.stringify(ev2));
+
+  game?.disconnect(); rtD.disconnect(); rtC.disconnect(); rtA.disconnect();
+}
+
+console.log("== votes removed, friend chat removed ==");
 const votes = await api("/votes");
 ok("GET /votes is gone (404)", votes.status === 404, `status ${votes.status}`);
-const dm = await api("/friends", { method: "POST", token: tokenA, body: { action: "send_message", from: A, to: B, content: "call me at 555 123 4567 or see https://spam.example" } });
-ok("friend DM sent", dm.status === 200, `status ${dm.status} ${JSON.stringify(dm.data).slice(0,150)}`);
-ok("DM text hides phone/link", JSON.stringify(dm.data?.message || "").includes("[hidden]") || dm.data?.message?.message?.includes("[hidden]"), JSON.stringify(dm.data).slice(0,200));
-const dmStranger = await api("/friends", { method: "POST", token: tokenA, body: { action: "send_message", from: A, to: "WeildBuildAdmin", content: "hi" } });
-ok("DM to non-friend rejected", dmStranger.status === 403, `status ${dmStranger.status}`);
+const dmGone = await api("/friends", { method: "POST", token: tokenA, body: { action: "send_message", from: A, to: B, content: "hi" } });
+ok("DM sending is gone (rejected)", dmGone.status === 400 || dmGone.status === 404, `status ${dmGone.status} ${JSON.stringify(dmGone.data).slice(0,120)}`);
 
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

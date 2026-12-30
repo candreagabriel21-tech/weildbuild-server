@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /instances routes (game placement + hosts)
-// ═══════════════════════════════════════════════════════════
 // The classic orchestration conductor:
 //   • Client: POST /instances/join {gameId} → {instanceId, socketUrl}
 //     (fill an existing instance with room left, else create one
@@ -26,7 +24,7 @@ instancesRouter.use(attachUser);
 // Server-to-server router, mounted at /internal (game hosts call these)
 export const internalRouter = Router();
 
-// ─────────────── Client-facing: join a game ───────────────
+// Client-facing: join a game
 
 // (user request) optional instanceId: when joining via a friend's invite,
 // the client asks for the SPECIFIC instance the friend is in.
@@ -105,7 +103,7 @@ instancesRouter.get("/", safeHandler(async (_req, res) => {
   return res.json({ instances });
 }));
 
-// ─────────────── Internal: game host registry ───────────────
+// Internal: game host registry
 
 const registerSchema = z.object({
   id: z.string().min(1).max(50),

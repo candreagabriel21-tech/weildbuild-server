@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, v6.2.2 delta snapshots + idle pause test
-// ═══════════════════════════════════════════════════════════════════
 // Verifies the server-efficiency work directly against the worker:
 //
 //   1. Empty instance (no players) sends NOTHING (full idle pause -
@@ -143,11 +141,11 @@ async function main(): Promise<void> {
     await waitMessage(worker, (m) => m?.t === 'ready');
     console.log('✓ worker ready');
 
-    // ── 1. EMPTY INSTANCE: nothing at all may arrive (idle pause) ──
+    // 1. EMPTY INSTANCE: nothing at all may arrive (idle pause)
     await expectSilence(worker, 2500);
     console.log('✓ empty instance is fully paused (no snapshots, engine frozen)');
 
-    // ── 2. Join resumes the sim; first snapshot has player + parts ──
+    // 2. Join resumes the sim; first snapshot has player + parts
     worker.postMessage({ t: 'playerJoin', socketId: 's-alice', username: 'Alice' });
     const first: any = await waitMessage(worker, (m) => m?.t === 'snapshot', 10000);
     assert.ok(
@@ -160,7 +158,7 @@ async function main(): Promise<void> {
     );
     console.log('✓ join resumes the sim: player + part keyframe arrive');
 
-    // ── 3. Let everything settle (player lands, crate lands + sleeps) ──
+    // 3. Let everything settle (player lands, crate lands + sleeps)
     await waitMessage(worker, (m) => {
       if (m?.t !== 'snapshot') return false;
       const crate = (m.parts || []).find((p: any) => p.id === 'crate');
@@ -171,7 +169,7 @@ async function main(): Promise<void> {
     // below does not count settling motion as "idle streaming".
     await waitQuiescent(worker, 1200, 10000);
 
-    // ── 4. Idle rate: only the ~0.5 Hz keyframes, not 15 Hz frames ──
+    // 4. Idle rate: only the ~0.5 Hz keyframes, not 15 Hz frames
     // (ceiling 8 = generous load headroom while still proving the stream is
     // nothing like the old 15 Hz x 4s = ~60 frames)
     const idleCount = await countSnapshots(worker, 4000);
@@ -183,9 +181,9 @@ async function main(): Promise<void> {
     // (checked implicitly: player must appear in each, else the client
     // prune logic would drop them - verify at least once more here)
 
-    // ── 5. Movement resumes the delta stream (v6.2.6: the owning client
+    // 5. Movement resumes the delta stream (v6.2.6: the owning client
     //    reports its position every 0.25 s - each report changes the relayed
-    //    entry, so deltas flow at the report cadence) ──
+    // entry, so deltas flow at the report cadence)
     let walkX = 0;
     const walk = setInterval(() => {
       walkX += 1.4;
@@ -196,12 +194,12 @@ async function main(): Promise<void> {
     assert.ok(movingCount >= 3, `reporting player streams deltas (got ${movingCount}/s)`);
     console.log(`✓ reports resume the delta stream: ${movingCount} snapshots in 1s`);
 
-    // ── 6. Leave -> full silence again ──
+    // 6. Leave -> full silence again
     worker.postMessage({ t: 'playerLeave', socketId: 's-alice' });
     await expectSilence(worker, 2500);
     console.log('✓ last player leaves: worker back to fully paused');
 
-    // ── 7. Re-join: everything resumes + part keyframe repeats ──
+    // 7. Re-join: everything resumes + part keyframe repeats
     worker.postMessage({ t: 'playerJoin', socketId: 's-bob', username: 'Bob' });
     const rejoin: any = await waitMessage(worker, (m) => m?.t === 'snapshot', 10000);
     assert.ok(

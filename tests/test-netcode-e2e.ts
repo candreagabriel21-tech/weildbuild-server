@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, ROBLOX-STYLE MULTIPLAYER E2E (v6.2.6)
-// ═══════════════════════════════════════════════════════════════════
 // Full-stack netcode test against the REAL gamehost process:
 //
 //   stub Main (serves the game's world)  ←  gamehost  ←  socket.io
@@ -88,8 +86,8 @@ async function main() {
   // jwt import AFTER AUTH_SECRET is in the env (it reads at module load).
   ({ signSessionToken } = await import("../src/shared/jwt"));
 
-  // ── 1. Stub Main: serves the game (v2.0 PLAIN studioState + a legacy
-  //    encrypted world_b64 row) + host registration ──
+  // 1. Stub Main: serves the game (v2.0 PLAIN studioState + a legacy
+  // encrypted world_b64 row) + host registration
   const gameRow = {
     id: 'e2egame1', name: 'Netcode E2E', description: '', creator: 'e2e',
     plays: 0, max_players: 10, multiplayer: true, studioState,
@@ -122,7 +120,7 @@ async function main() {
   await new Promise<void>((r) => stubMain.listen(STUB_MAIN_PORT, r));
   console.log(`✓ stub Main listening on :${STUB_MAIN_PORT}`);
 
-  // ── 2. Boot the REAL gamehost (compiled dist) ──
+  // 2. Boot the REAL gamehost (compiled dist)
   const gamehost = spawn('node', [join(__dirname, '..', 'dist', 'gamehost', 'index.js')], {
     env: {
       ...process.env,
@@ -156,7 +154,7 @@ async function main() {
   console.log(`✓ gamehost listening on :${GAMEHOST_PORT}`);
 
   try {
-    // ── 3. Create an instance the way Main does ──
+    // 3. Create an instance the way Main does
     const createRes = await fetch(`http://localhost:${GAMEHOST_PORT}/internal/instances`, {
       method: 'POST',
       headers: { 'x-internal-token': INTERNAL_TOKEN, 'content-type': 'application/json' },
@@ -167,7 +165,7 @@ async function main() {
     assert.ok(instanceId, 'instanceId returned');
     console.log(`✓ instance created: ${instanceId}`);
 
-    // ── 4. Alice joins the FRESH instance with a real signed ticket ──
+    // 4. Alice joins the FRESH instance with a real signed ticket
     const ticketA = await signSessionToken('Alice');
     const alice: Socket = io(`http://localhost:${GAMEHOST_PORT}`, {
       transports: ['websocket'], auth: { token: ticketA }, reconnection: false,
@@ -179,29 +177,29 @@ async function main() {
     assert.ok(playersA.length >= 1, 'alice sees herself in the player list');
     console.log('✓ ticket auth + game:join + player roster');
 
-    // ── 5. FRESH instance: game:syncWorld answers "skip" (nothing to sync
-    //    - the published studio state IS the truth) ──
+    // 5. FRESH instance: game:syncWorld answers "skip" (nothing to sync
+    // - the published studio state IS the truth)
     alice.emit('game:syncWorld', {});
     const freshSync: any = await waitEvent(alice, 'game:worldState', (m: any) => m?.fresh === true, 10000);
     assert.ok(freshSync, 'a fresh instance answers game:worldState {fresh: true}');
     console.log('✓ fresh instance: world sync skipped (published state is the truth)');
 
-    // ── 6. The authoritative sim boots: game:state snapshots arrive, and
-    //    Alice's first entry carries the spawn-slot tp flag ──
+    // 6. The authoritative sim boots: game:state snapshots arrive, and
+    // Alice's first entry carries the spawn-slot tp flag
     const snap1: any = await waitEvent(alice, 'game:state', (m: any) => Array.isArray(m.players) && m.players.some((p: any) => p.username === 'Alice'), 30000);
     const a = snap1.players.find((p: any) => p.username === 'Alice');
     assert.equal(a.hp, 100, 'full health');
     assert.ok(a.tp === 1, "the joiner's first entry is tp-flagged (the local body teleports to its spawn slot)");
     console.log('✓ game:state snapshots flowing + spawn-slot tp flag');
 
-    // ── 7. The unanchored boulder falls server-side (physics for everyone) ──
+    // 7. The unanchored boulder falls server-side (physics for everyone)
     const fell = await waitEvent(alice, 'game:state', (m: any) => (m.parts || []).some((p: any) => p.id === 'ball' && p.y < 6), 15000).catch(() => null);
     assert.ok(fell, 'the boulder fell in the authoritative physics');
     console.log('✓ world physics simulated server-side (boulder fell)');
 
-    // ── 8. Bob joins the LIVED-IN instance and asks for the world state:
+    // 8. Bob joins the LIVED-IN instance and asks for the world state:
     //    he gets the SETTLED boulder position + joints + rule variables,
-    //    not the published snapshot ──
+    // not the published snapshot
     const ticketB = await signSessionToken('Bob');
     const bob: Socket = io(`http://localhost:${GAMEHOST_PORT}`, {
       transports: ['websocket'], auth: { token: ticketB }, reconnection: false,
@@ -233,7 +231,7 @@ async function main() {
     assert.ok(syncedVars && (syncedVars as any).score === 7, 'rule variables ride the sync');
     console.log(`✓ lived-in sync: ${syncedParts.length} parts, boulder settled at y=${syncedBall.position.y.toFixed(2)}, variables included`);
 
-    // ── 9. Alice walks: her client reports (0.25 s cadence) -> relays ──
+    // 9. Alice walks: her client reports (0.25 s cadence) -> relays
     const startX = a.position[0];
     let reportX = startX;
     const walk = setInterval(() => {
@@ -254,7 +252,7 @@ async function main() {
     assert.ok(bobSees, 'bob observed alice moving');
     console.log('✓ bob observed alice moving');
 
-    // ── 10. LIGHT CHECK: an impossible 600-stud report is rejected ──
+    // 10. LIGHT CHECK: an impossible 600-stud report is rejected
     const beforeAttack: any = await waitEvent(alice, 'game:state', (m: any) => Array.isArray(m.players) && m.players.some((p: any) => p.username === 'Alice'), 5000);
     const axBefore = beforeAttack.players.find((p: any) => p.username === 'Alice').position[0];
     alice.emit('game:pstate', { instanceId, x: axBefore + 600, y: 0, z: 0, yaw: 0, walking: false, jumping: false, sprint: false });
@@ -264,7 +262,7 @@ async function main() {
     assert.ok(Math.abs(axAfter - axBefore) < 50, `the 600-stud report was rejected (x ${axBefore.toFixed(1)} -> ${axAfter.toFixed(1)})`);
     console.log('✓ light check: a 600-stud report jump rejected by the authority');
 
-    // ── 11. Legacy game:move is IGNORED while a sim lives (anti-cheat) ──
+    // 11. Legacy game:move is IGNORED while a sim lives (anti-cheat)
     alice.emit('game:move', { instanceId, position: [axBefore + 500, 0, 0], rotation: [0, 0, 0] });
     await sleep(400);
     const afterMove: any = await waitEvent(alice, 'game:state', (m: any) => Array.isArray(m.players) && m.players.some((p: any) => p.username === 'Alice'), 8000);
@@ -282,7 +280,7 @@ async function main() {
     assert.equal(entry(back, 'Bob').hp, 100);
     console.log('✓ kill.self: sender dies and respawns, nobody else affected');
 
-    // ── 12. Leave: player leaves the sim and the roster ──
+    // 12. Leave: player leaves the sim and the roster
     bob.emit('game:leave', { instanceId });
     const left = await waitEvent(alice, 'game:playerLeft', (m: any) => m.username === 'Bob', 8000).catch(() => null);
     assert.ok(left, 'game:playerLeft fired');
@@ -294,7 +292,7 @@ async function main() {
     alice.disconnect();
     bob.disconnect();
 
-    // ── 13. v1.x legacy row (encrypted world_b64) still boots a sim ──
+    // 13. v1.x legacy row (encrypted world_b64) still boots a sim
     const legacyRes = await fetch(`http://localhost:${GAMEHOST_PORT}/internal/instances`, {
       method: 'POST',
       headers: { 'x-internal-token': INTERNAL_TOKEN, 'content-type': 'application/json' },

@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild DB, Prisma client → BRIDGE PROXY
-// ═══════════════════════════════════════════════════════════
 // Every prisma.X.Y(args) call is relayed to the laptop worker
 // over the pull-bridge. The cast keeps the type as PrismaClient so
 // all 150+ existing call sites compile unchanged. Roll back: git revert.

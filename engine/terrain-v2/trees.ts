@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // Blocky Trees - stylized, Minecraft-inspired, deterministic from seed
-// ═══════════════════════════════════════════════════════════════════
 
 export type TreeVariant = 'oak' | 'birch' | 'pine' | 'cactus';
 

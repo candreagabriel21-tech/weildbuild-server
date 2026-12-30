@@ -1,7 +1,5 @@
 @echo off
-REM ═══════════════════════════════════════════════════════════
 REM  WeildBuild Bridge - START (visible window with the live log)
-REM ═══════════════════════════════════════════════════════════
 REM  Runs the bridge worker (and with it the local Postgres + the
 REM  status page) in a window you can see. Use this for first-time
 REM  testing or when you want to watch the log live. For 24/7 use,
@@ -11,7 +9,6 @@ REM
 REM  Safe even while the hidden bridge runs: the second instance
 REM  exits on its own (the status port 7878 is already taken) and
 REM  prints a clear message - no ghost, no race.
-REM ═══════════════════════════════════════════════════════════
 cd /d "%~dp0"
 title WeildBuild Bridge
 echo Starting WeildBuild bridge (database + file storage + status page)...

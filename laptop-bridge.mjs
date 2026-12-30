@@ -1,62 +1,65 @@
-// ═══════════════════════════════════════════════════════════
-// WeildBuild Bridge - laptop worker (the ONE file)
-// ═══════════════════════════════════════════════════════════
+// WeildBuild Bridge - laptop worker (the ONE file)  -  v1.3.0
 // What it does, in one sentence: it polls the Render main server
 // over outbound HTTPS, runs each job against a LOCAL embedded
 // Postgres + a local file-storage folder, and POSTs the result
 // back. Render never talks to the laptop first; the laptop only
-// ever calls out. No tunnel, no port-forward, no Cloudflare, no
-// public IP, no inbound port. It just works behind a home router.
+// ever calls out. No tunnel, no port-forward, no public IP.
 //
 // ONE process does everything:
-//   1. boots an embedded Postgres (no installer, no Windows
-//      service, no password prompt - the binaries ship in
-//      node_modules, the data lives in ./pgdata next to this file)
-//   2. runs `prisma db push` once so the schema matches schema.prisma
+//   1. boots an embedded Postgres (binaries ship in node_modules,
+//      the data lives in ./pgdata next to this file)
+//   2. syncs the database schema (`prisma db push`, only when
+//      prisma/schema.prisma actually changed - this used to cost
+//      5-60 s on every start)
 //   3. runs the relay poll loop against Render
-//   4. serves a tiny status page at http://localhost:7878 so you
-//      have ONE place to look: "is the laptop connected to Render?"
-//      + "is the local database up?" + "how many jobs have run?".
-//      No more "BRIDGE NOT OPEN" guessing.
+//   4. serves the status page at http://localhost:7878
+//   5. keeps itself up to date from GitHub (bridge-updater.mjs)
 //
 // THE LOCK IS THE PORT. Binding 127.0.0.1:7878 is the single-
-// instance guard. The OS releases it the instant the process
-// dies, so there is no `bridge.lock` file to go stale and no
-// "ghost" bridge from a crashed previous run. If you see
-// "EADDRINUSE" on startup it means another bridge is already
-// running - find it (Task Manager → node.exe in this folder) and
-// stop it with stop.bat, or just reboot. No more stale locks.
+// instance guard; the OS releases it the instant the process dies.
 //
-// Run it:
-//   node laptop-bridge.mjs
-// Or use the batch files:
-//   start.bat   (visible window with the live log)
-//   stop.bat    (clean shutdown)
-//   db.bat      (open a SQL console against the local database)
+// v1.3.0 job types (all optional for Render: an older Render only
+// sends `db`, `storage.put` and `storage.get`):
+//   db            one Prisma call
+//   db.tx         several Prisma calls inside ONE Postgres
+//                 transaction, then every written row is read back
+//                 and returned (binary columns as sha256) so Render
+//                 can verify the copy before it forgets its own
+//   storage.put   atomic write (temp file + fsync + rename); when
+//                 the job carries a sha256 the bytes are checked
+//                 before and re-checked after the write
+//   storage.get   file contents (+ sha256)
+// The transport is gzipped both ways when Render accepts it.
 //
-// Config (in .env next to this file, or real env vars). The
-// installer writes .env for you - you almost never edit it by hand:
-//   RENDER_URL        https://weildbuild-server.onrender.com
-//   INTERNAL_TOKEN    (same value Render has, in its Environment tab)
-//   STORAGE_DIR       D:\wb-storage   (optional, default .\wb-storage)
-//   USE_EMBEDDED_PG   1 (default) - set 0 to use an external Postgres
-//   PG_DATA_DIR       (optional, default .\pgdata - delete it to reset)
-//   PG_PORT           (optional, default 5433)
-//   PG_PASSWORD       (required on first init; the installer writes it)
+// Run it:   node laptop-bridge.mjs     (or start.bat)
+// Stop it:  stop.bat  (writes stop-now.flag; the bridge shuts
+//           Postgres down cleanly and exits within a second)
+//
+// Config (.env next to this file; install.bat writes it):
+//   RENDER_URL, INTERNAL_TOKEN, STORAGE_DIR, USE_EMBEDDED_PG,
+//   PG_DATA_DIR, PG_PORT, PG_PASSWORD, PG_USER, PG_DB_NAME,
+//   WB_STATUS_PORT (7878)
+//   BRIDGE_UPDATE_CHECK     1 (default) check GitHub for updates,
+//                           0 disables the updater entirely
+//   BRIDGE_UPDATE_REPO      candreagabriel21-tech/weildbuild-server
+//   BRIDGE_UPDATE_REF       main
+//   BRIDGE_UPDATE_INTERVAL_HOURS   6
+//   BRIDGE_UPDATE_APPLY     1 (default) install updates, 0 = report only
 
 import fs from "node:fs";
 import path from "node:path";
 import url from "node:url";
 import http from "node:http";
-import { execSync } from "node:child_process";
+import zlib from "node:zlib";
+import crypto from "node:crypto";
+import { spawn, execSync } from "node:child_process";
+import { createRequire } from "node:module";
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
+const BRIDGE_VERSION = "1.2.3";
+const CAPS = ["tx", "gzip", "verify", "sha256"];
 
-// ── .env loader (no dotenv dependency) ──
-// Strips inline `# comments` and surrounding quotes - the old
-// hand-rolled parser left `INTERNAL_TOKEN=abc123 # note` with the
-// trailing comment baked into the token, which broke auth in a
-// way that was nearly impossible to debug.
+// .env loader (no dotenv dependency)
 function loadDotEnv() {
   const envPath = path.join(__dirname, ".env");
   if (!fs.existsSync(envPath)) return;
@@ -65,7 +68,7 @@ function loadDotEnv() {
     if (!m) continue;
     let v = m[2];
     const hash = v.indexOf(" #");
-    if (hash >= 0) v = v.slice(0, hash); // strip inline comment
+    if (hash >= 0) v = v.slice(0, hash);
     v = v.trim().replace(/^["']|["']$/g, "");
     if (!process.env[m[1]]) process.env[m[1]] = v;
   }
@@ -77,31 +80,8 @@ const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || "";
 const STORAGE_DIR = process.env.STORAGE_DIR || path.join(__dirname, "wb-storage");
 const POLL_TIMEOUT_MS = 30_000;
 const STATUS_PORT = parseInt(process.env.WB_STATUS_PORT || "7878", 10);
-
-// v1.11.1 LATENCY FIX: how aggressively the laptop polls Render.
-//
-//   POLL_IDLE_GAP_MS  - the gap between the previous poll finishing and
-//                      the next one starting. The old default was a flat
-//                      5000 ms - which means a job that arrived on Render
-//                      the instant the laptop went to sleep waited an
-//                      average of 2500 ms before anyone picked it up.
-//                      At 200 ms the average wait is 100 ms. Long-poll
-//                      keeps us parked on Render the rest of the time,
-//                      so a busy bridge sees ~0 ms wait; this only
-//                      matters when long-poll returns empty.
-//
-//   POLL_BATCH_MAX    - how many jobs to fetch and run at once when a
-//                      single poll returns a batch. The Render side
-//                      (render-bridge.ts POLL_BATCH_MAX) caps this too;
-//                      the effective batch size is min(both).
-//
-//   POLL_CONCURRENCY  - how many of those batched jobs run in parallel
-//                      against the local Postgres. Prisma handles
-//                      concurrent queries fine; 4 is conservative, 8 is
-//                      fine on a modern laptop. Set higher if your DB
-//                      is on an SSD and you're under heavy load.
 const POLL_IDLE_GAP_MS = parseInt(process.env.BRIDGE_POLL_IDLE_GAP_MS || "200", 10);
-const POLL_BATCH_MAX   = parseInt(process.env.BRIDGE_POLL_BATCH_MAX   || "5", 10);
+const POLL_BATCH_MAX = parseInt(process.env.BRIDGE_POLL_BATCH_MAX || "8", 10);
 const POLL_CONCURRENCY = parseInt(process.env.BRIDGE_POLL_CONCURRENCY || "4", 10);
 
 const USE_EMBEDDED_PG = (process.env.USE_EMBEDDED_PG ?? "1") !== "0";
@@ -113,11 +93,33 @@ const DB_NAME = process.env.PG_DB_NAME || "weildbuild";
 const DATABASE_URL =
   process.env.DATABASE_URL ||
   `postgresql://${PG_USER}:${encodeURIComponent(PG_PASSWORD)}@127.0.0.1:${PG_PORT}/${DB_NAME}`;
-// The relay's PrismaClient reads process.env.DATABASE_URL at query
-// time, so it must be EXPORTED here even if .env already has it.
 process.env.DATABASE_URL = process.env.DATABASE_URL || DATABASE_URL;
 
-const log = (...a) => console.log(`[wb-bridge ${new Date().toISOString().slice(11, 19)}]`, ...a);
+const UPDATE_CHECK = (process.env.BRIDGE_UPDATE_CHECK ?? "1") !== "0";
+
+// Logging: console + a small rotating file
+const LOG_FILE = path.join(__dirname, "bridge-log.txt");
+const LOG_OLD_FILE = path.join(__dirname, "bridge-log.old.txt");
+const LOG_MAX_BYTES = 2 * 1024 * 1024;
+function fileLog(line) {
+  try {
+    if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > LOG_MAX_BYTES) {
+      try { fs.unlinkSync(LOG_OLD_FILE); } catch {}
+      fs.renameSync(LOG_FILE, LOG_OLD_FILE);
+    }
+    fs.appendFileSync(LOG_FILE, line + "\n");
+  } catch {}
+}
+const log = (...a) => {
+  const line = `[wb-bridge ${new Date().toISOString().slice(11, 19)}] ${a.map((x) => (typeof x === "string" ? x : String(x))).join(" ")}`;
+  console.log(line);
+  fileLog(line);
+};
+const warn = (...a) => {
+  const line = `[wb-bridge ${new Date().toISOString().slice(11, 19)}] ! ${a.map(String).join(" ")}`;
+  console.error(line);
+  fileLog(line);
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (!RENDER_URL || !INTERNAL_TOKEN) {
@@ -125,10 +127,7 @@ if (!RENDER_URL || !INTERNAL_TOKEN) {
   process.exit(1);
 }
 
-// ─────────────────────────────────────────────────────────────
-// SINGLE-INSTANCE LOCK = the status port. The OS releases it on
-// process death, so there is no stale-file race and no ghost.
-// ─────────────────────────────────────────────────────────────
+// SINGLE-INSTANCE LOCK = the status port.
 let statusServer = null;
 function acquireLock() {
   return new Promise((resolve, reject) => {
@@ -136,8 +135,7 @@ function acquireLock() {
     statusServer.once("error", (e) => {
       if (e.code === "EADDRINUSE") {
         console.error(`✗ Another WeildBuild bridge is already running (status port ${STATUS_PORT} is taken).\n` +
-          `  Stop it with stop.bat (or close its window) and try again. No stale lock - the port freed\n` +
-          `  automatically when the other process exited, this just means it is still running RIGHT NOW.`);
+          `  Stop it with stop.bat (or close its window) and try again.`);
         process.exit(3);
       }
       reject(e);
@@ -147,21 +145,13 @@ function acquireLock() {
   });
 }
 
-// ─────────────────────────────────────────────────────────────
-// JSON transport helpers (mirror of render-bridge.ts). Buffers,
-// Dates and BigInts cannot travel as plain JSON, so they travel
-// as marked objects and are rehydrated on the other side.
-// ─────────────────────────────────────────────────────────────
+// JSON transport (mirror of src/bridge/transport.ts on Render)
 function reviveTransport(value) {
   if (Array.isArray(value)) return value.map(reviveTransport);
   if (value && typeof value === "object") {
     const keys = Object.keys(value);
-    if (typeof value.__wbBytes === "string" && keys.length === 1) {
-      return Buffer.from(value.__wbBytes, "base64");
-    }
-    if (typeof value.__wbDate === "string" && keys.length === 1) {
-      return new Date(value.__wbDate);
-    }
+    if (typeof value.__wbBytes === "string" && keys.length === 1) return Buffer.from(value.__wbBytes, "base64");
+    if (typeof value.__wbDate === "string" && keys.length === 1) return new Date(value.__wbDate);
     const out = {};
     for (const [k, v] of Object.entries(value)) out[k] = reviveTransport(v);
     return out;
@@ -170,25 +160,19 @@ function reviveTransport(value) {
 }
 function jsonReplacer(_k, v) {
   const raw = this[_k];
-  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
-    return { __wbBytes: Buffer.from(raw).toString("base64") };
-  }
+  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) return { __wbBytes: Buffer.from(raw).toString("base64") };
   if (raw instanceof Date) return { __wbDate: raw.toISOString() };
   if (typeof raw === "bigint") return Number(raw);
   return v;
 }
+const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+const gzipMinBytes = 1024;
 
-// ─────────────────────────────────────────────────────────────
-// Storage. The path-traversal guard here is FIXED vs the original:
-// it checks that the resolved full path is under STORAGE_DIR
-// itself (not under STORAGE_DIR/<bucket>, which let `bucket=../..`
-// escape). Buckets are also whitelisted to the four the server
-// actually uses, so a tampered job cannot invent a new bucket.
-// ─────────────────────────────────────────────────────────────
+// Storage (atomic writes, verified when the job carries a hash)
 const ALLOWED_BUCKETS = new Set([
   "weildbuild", "weildbuild-gamefiles", "weildbuild-reports", "weildbuild-backups",
 ]);
-const MAX_PUT_BYTES = 50 * 1024 * 1024; // 50 MB hard cap on any one file
+const MAX_PUT_BYTES = 50 * 1024 * 1024;
 
 function safeStoragePath(bucket, key) {
   if (!ALLOWED_BUCKETS.has(bucket)) throw new Error(`bad bucket ${bucket}`);
@@ -196,18 +180,42 @@ function safeStoragePath(bucket, key) {
   if (key.includes("\0") || key.includes("\\") || key.includes("//")) throw new Error("bad key");
   const root = path.resolve(STORAGE_DIR, bucket);
   const full = path.resolve(root, key);
-  // `path.relative` returns a non-`.`-free string when `full` is
-  // outside `root`, so we check that the relative path stays inside
-  // and does not start with `..`.
   const rel = path.relative(root, full);
   if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("bad storage key");
   return full;
 }
 
-// ─────────────────────────────────────────────────────────────
-// Boot local Postgres (embedded, no installer) + sync the schema.
-// ─────────────────────────────────────────────────────────────
+/** Write a file so that a crash can never leave a half-written target behind. */
+function atomicWrite(full, buf) {
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  const tmp = full + ".tmp-" + process.pid + "-" + Date.now();
+  const fd = fs.openSync(tmp, "w");
+  try {
+    fs.writeSync(fd, buf);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, full);
+  try { fs.opendirSync(path.dirname(full)).closeSync(); } catch {}
+}
+
+function guessContentType(key) {
+  const ext = key.split(".").pop()?.toLowerCase();
+  const map = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+    webp: "image/webp", svg: "image/svg+xml", mp3: "audio/mpeg", wav: "audio/wav",
+    ogg: "audio/ogg", json: "application/json" };
+  return map[ext] || "application/octet-stream";
+}
+
+// Boot local Postgres + sync the schema
 let pg = null;
+let prisma = null;
+const SCHEMA_FILE = path.join(__dirname, "prisma", "schema.prisma");
+// Lives INSIDE the data directory on purpose: wiping the database
+// (db.bat -> RESET) must also forget that the schema was synced.
+let SCHEMA_HASH_FILE = null;
+
 async function bootDatabase() {
   if (!USE_EMBEDDED_PG) {
     log("USE_EMBEDDED_PG=0 - using external DATABASE_URL, skipping embedded Postgres boot");
@@ -226,10 +234,6 @@ async function bootDatabase() {
     console.error("✗ embedded-postgres is not installed. Run:  npm install  (inside the server folder)");
     process.exit(1);
   }
-  // NOTE: we deliberately do NOT fall back to "postgres" if
-  // PG_PASSWORD is empty on a re-init. The original did, and that
-  // silently weakened a previously-strong generated password to a
-  // well-known one if .env was ever deleted. Fail loudly instead.
   pg = new EmbeddedPostgres({
     databaseDir: PG_DATA_DIR,
     user: PG_USER,
@@ -242,7 +246,25 @@ async function bootDatabase() {
     await pg.initialise();
   }
   log(`starting local Postgres on 127.0.0.1:${PG_PORT} (data: ${PG_DATA_DIR})`);
-  await pg.start();
+  // After an unclean stop (power loss, taskkill /f) Windows can keep the
+  // old shared-memory block for a few seconds and Postgres refuses to
+  // start ("pre-existing shared memory block is still in use"). The old
+  // bridge gave up at once and the restart loop that followed never
+  // recovered. Wait and retry instead.
+  let started = false;
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    try {
+      await pg.start();
+      started = true;
+      break;
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (!/shared memory|address already in use|pre-existing/i.test(msg) || attempt === 10) throw e;
+      warn(`Postgres not ready yet (${msg.split("\n")[0]}), retry ${attempt}/10 in 3 s…`);
+      await sleep(3000);
+    }
+  }
+  if (!started) throw new Error("Postgres did not start");
   try {
     await pg.createDatabase(DB_NAME);
     log(`database "${DB_NAME}" created`);
@@ -269,11 +291,25 @@ function runPrismaCmd(args, timeoutMs = 240_000) {
   }
 }
 
+function syncSchema() {
+  // Only run `prisma db push` when schema.prisma changed since the
+  // last successful sync. On this laptop that step took 5-60 s per
+  // start; now a normal start skips it entirely.
+  SCHEMA_HASH_FILE = path.join(PG_DATA_DIR, ".wb-schema-hash");
+  let hash = "missing";
+  try { hash = sha256(fs.readFileSync(SCHEMA_FILE)); } catch {}
+  let last = null;
+  try { last = fs.readFileSync(SCHEMA_HASH_FILE, "utf8").trim(); } catch {}
+  if (last === hash) {
+    log("schema unchanged since the last sync, skipping prisma db push");
+    return;
+  }
+  runPrismaCmd("db push --skip-generate");
+  fs.writeFileSync(SCHEMA_HASH_FILE, hash);
+  log("schema synced, hash recorded");
+}
+
 function ensurePrismaClient() {
-  // The real generated client always ships a copy of schema.prisma in
-  // node_modules/.prisma/client. The placeholder the postinstall
-  // leaves when generate never ran does not. Use that to tell them
-  // apart.
   const dotPrisma = path.join(__dirname, "node_modules", ".prisma", "client");
   const indexJs = path.join(dotPrisma, "index.js");
   const schemaCopy = path.join(dotPrisma, "schema.prisma");
@@ -291,7 +327,8 @@ function ensurePrismaClient() {
 
 async function loadPrismaClient() {
   const attempt = async () => {
-    const { PrismaClient } = await import("@prisma/client");
+    const constRequire = createRequire(import.meta.url);
+    const { PrismaClient } = constRequire("@prisma/client");
     return new PrismaClient({ log: ["error"] });
   };
   try {
@@ -309,117 +346,156 @@ async function boot() {
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
   await bootDatabase();
   ensurePrismaClient();
-  runPrismaCmd("db push --skip-generate");
+  syncSchema();
+  prisma = await loadPrismaClient();
+  await prisma.$queryRaw`SELECT 1`;
   log("local database ready. Starting worker…");
 }
 
-// ─────────────────────────────────────────────────────────────
-// The worker.
-// ─────────────────────────────────────────────────────────────
-let prisma = null;
-let stats = { polls: 0, jobsOk: 0, jobsFail: 0, lastJobAt: 0, lastError: "" };
+// Jobs
+async function runDbOp(job) {
+  if (job.model === "$") {
+    const fn = prisma["$" + job.op + "Unsafe"];
+    if (typeof fn !== "function") throw new Error(`unknown $ method $${job.op}`);
+    const params = (reviveTransport(job.args.params) || []);
+    return await fn.apply(prisma, [job.args.sql, ...params]);
+  }
+  const model = prisma[job.model];
+  if (!model) throw new Error(`unknown model ${job.model}`);
+  const op = model[job.op];
+  if (typeof op !== "function") throw new Error(`unknown op ${job.model}.${job.op}`);
+  return await op.call(model, reviveTransport(job.args) ?? {});
+}
+
+/** Replace binary columns by their sha256 so the read-back stays small. */
+function hashBytes(row) {
+  for (const k of Object.keys(row)) {
+    const v = row[k];
+    if (Buffer.isBuffer(v) || v instanceof Uint8Array) row[k] = { __wbBytesSha256: sha256(v) };
+  }
+  return row;
+}
+
+/**
+ * Several Prisma calls in ONE transaction, then a read-back of every
+ * key Render wants verified. A retried batch whose rows already exist
+ * (unique violation on a create) is replayed call by call instead,
+ * skipping only those duplicates, so a retry never gets stuck.
+ */
+async function runDbTx(job) {
+  const ops = Array.isArray(job.ops) ? job.ops : [];
+  const verify = Array.isArray(job.verify) ? job.verify : [];
+  const calls = ops.map((o) => {
+    const model = prisma[o.model];
+    if (!model || typeof model[o.op] !== "function") throw new Error(`unknown op ${o.model}.${o.op}`);
+    return model[o.op](reviveTransport(o.args) ?? {});
+  });
+  let replayed = false;
+  let txResult;
+  try {
+    txResult = await prisma.$transaction(calls);
+  } catch (e) {
+    const dup = e?.code === "P2002";
+    if (!dup) throw e;
+    warn("db.tx retry met rows that already exist, replaying call by call");
+    replayed = true;
+    for (const o of ops) {
+      try {
+        await runDbOp(o);
+      } catch (err) {
+        if (!(err?.code === "P2002" && o.op === "create")) throw err;
+      }
+    }
+  }
+  const readback = [];
+  if (process.env.BRIDGE_DEBUG_TX) log(`  tx: ${ops.map((o) => o.op).join(",")} -> ${JSON.stringify(txResult).slice(0, 300)}`);
+  for (const v of verify) {
+    const model = prisma[v.model];
+    if (!model) { readback.push(null); continue; }
+    const row = await model.findUnique({ where: { [v.pk]: v.key } });
+    readback.push(row ? { model: v.model, key: v.key, row: hashBytes(row) } : null);
+  }
+  return { ops: ops.length, replayed, readback };
+}
 
 async function doJob(job) {
-  if (job.type === "db") {
-    if (job.model === "$") {
-      // $executeRaw -> $executeRawUnsafe, $queryRaw -> $queryRawUnsafe.
-      // NOTE: the laptop does NOT trust the SQL - Render is the only
-      // thing that ever calls these (the bridge proxy on the server
-      // emits them from the prisma.$executeRaw tagged-template call
-      // site, which already uses parameter binding). A third party
-      // cannot reach this endpoint without the INTERNAL_TOKEN.
-      const fn = prisma["$" + job.op + "Unsafe"];
-      if (typeof fn !== "function") throw new Error(`unknown $ method $${job.op}`);
-      const params = (reviveTransport(job.args.params) || []);
-      return await fn.apply(prisma, [job.args.sql, ...params]);
-    }
-    const model = prisma[job.model];
-    if (!model) throw new Error(`unknown model ${job.model}`);
-    const op = model[job.op];
-    if (typeof op !== "function") throw new Error(`unknown op ${job.model}.${job.op}`);
-    return await op.call(model, reviveTransport(job.args) ?? {});
-  }
+  if (job.type === "db") return runDbOp(job);
+  if (job.type === "db.tx") return runDbTx(job);
+
   if (job.type === "storage.put") {
     const full = safeStoragePath(job.bucket, job.key);
     const buf = Buffer.from(job.bodyB64 || "", "base64");
     if (buf.length > MAX_PUT_BYTES) throw new Error(`file too large (${buf.length} bytes)`);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, buf);
-    return { key: job.key };
+    if (job.sha256 && sha256(buf) !== job.sha256) throw new Error("upload failed its checksum before writing, nothing was stored");
+    atomicWrite(full, buf);
+    let stored = null;
+    try { stored = sha256(fs.readFileSync(full)); } catch {}
+    if (job.sha256 && stored !== job.sha256) throw new Error("stored file failed its checksum after writing");
+    return { key: job.key, bytes: buf.length, sha256: stored };
   }
   if (job.type === "storage.get") {
     const full = safeStoragePath(job.bucket, job.key);
     if (!fs.existsSync(full)) return null;
     const buf = fs.readFileSync(full);
-    return { bodyB64: buf.toString("base64"), contentLength: buf.length, contentType: guessContentType(job.key) };
+    return { bodyB64: buf.toString("base64"), contentLength: buf.length, contentType: guessContentType(job.key), sha256: sha256(buf) };
   }
   throw new Error(`unknown job type ${job.type}`);
 }
 
-function guessContentType(key) {
-  const ext = key.split(".").pop()?.toLowerCase();
-  const map = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-    webp: "image/webp", svg: "image/svg+xml", mp3: "audio/mpeg", wav: "audio/wav",
-    ogg: "audio/ogg", json: "application/json" };
-  return map[ext] || "application/octet-stream";
+// Talking to Render (gzip both ways when accepted)
+const authHeaders = { "x-internal-token": INTERNAL_TOKEN };
+
+function maybeParseGzip(res, buf) {
+  return String(res.headers["content-encoding"] || "").includes("gzip") ? zlib.gunzipSync(buf) : buf;
+}
+
+async function bridgeFetch(pathname, init = {}) {
+  const res = await fetch(`${RENDER_URL}${pathname}`, {
+    ...init,
+    headers: { ...authHeaders, ...(init.headers || {}) },
+    signal: init.signal ?? AbortSignal.timeout(POLL_TIMEOUT_MS),
+  });
+  return res;
 }
 
 async function postResult(jobId, ok, payload) {
-  try {
-    await fetch(`${RENDER_URL}/__bridge/result?token=${encodeURIComponent(INTERNAL_TOKEN)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId, ok, ...payload }, jsonReplacer),
-    });
-  } catch (e) {
-    console.error(`  ✗ failed to post result for ${jobId.slice(0, 8)}: ${e.message}`);
+  let body = Buffer.from(JSON.stringify({ jobId, ok, ...payload }, jsonReplacer));
+  const headers = { "Content-Type": "application/json" };
+  if (body.length >= gzipMinBytes) {
+    body = zlib.gzipSync(body);
+    headers["Content-Encoding"] = "gzip";
   }
+  const res = await bridgeFetch(`/__bridge/result`, { method: "POST", headers, body, signal: AbortSignal.timeout(60_000) });
+  if (!res.ok && res.status !== 204) throw new Error(`result for ${jobId.slice(0, 8)} rejected: HTTP ${res.status}`);
 }
 
+let stats = { polls: 0, jobsOk: 0, jobsFail: 0, lastJobAt: 0, lastError: "", bytesIn: 0, bytesOut: 0, byType: {} };
+
 async function pollOnce() {
-  // v1.11.1: send ?batch=1 so Render returns up to POLL_BATCH_MAX jobs
-  // per poll instead of one. A pre-v1.11.1 Render (or any Render that
-  // ignores the query string) still returns the legacy single-job
-  // shape, which our parser below handles via the `body?.jobId` branch.
-  const res = await fetch(
-    `${RENDER_URL}/__bridge/poll?token=${encodeURIComponent(INTERNAL_TOKEN)}&batch=1`,
-    { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) }
-  );
+  const res = await bridgeFetch(`/__bridge/poll?batch=1`, {
+    headers: { "x-wb-cap": CAPS.join(","), "Accept-Encoding": "gzip" },
+  });
   if (res.status === 401) {
     console.error("✗ 401 - INTERNAL_TOKEN in .env does not match Render. Fix .env, then restart.");
     await sleep(5000);
     return;
   }
   if (!res.ok) throw new Error(`poll HTTP ${res.status}`);
-  const body = await res.json();
+  const raw = Buffer.from(await res.arrayBuffer());
+  stats.bytesIn += raw.length;
+  const body = JSON.parse(maybeParseGzip(res, raw).toString("utf8"));
 
-  // v1.11.1: Render returns either a single job ({ jobId, ... }) for
-  // backwards compat, or a batch ({ jobs: [{ jobId, ... }, ...] }).
-  // Normalise to an array, capped at POLL_BATCH_MAX so we never starve
-  // other polls if Render somehow returns a huge batch.
   let jobs = [];
-  if (Array.isArray(body?.jobs)) {
-    jobs = body.jobs.slice(0, POLL_BATCH_MAX);
-  } else if (body?.jobId) {
-    jobs = [body];
-  }
+  if (Array.isArray(body?.jobs)) jobs = body.jobs.slice(0, POLL_BATCH_MAX);
+  else if (body?.jobId) jobs = [body];
   if (jobs.length === 0) return;
 
-  // Run the batched jobs concurrently. Each job independently POSTs its
-  // result back to /__bridge/result as soon as it finishes, so a slow
-  // job (a 3 MB game.put) does not block the result of a fast one (a
-  // user.findUnique) in the same batch. Concurrency is capped at
-  // POLL_CONCURRENCY to protect the local Postgres connection pool.
   const runners = [];
   let active = 0;
   for (const job of jobs) {
-    // simple concurrency limiter
-    while (active >= POLL_CONCURRENCY) {
-      await Promise.race(runners);
-    }
+    while (active >= POLL_CONCURRENCY) await Promise.race(runners);
     const p = runOneJob(job).finally(() => {
       active--;
-      // remove self from runners once settled so the array doesn't grow
       const i = runners.indexOf(p);
       if (i >= 0) runners.splice(i, 1);
     });
@@ -437,46 +513,28 @@ async function runOneJob(job) {
     const data = await doJob(job);
     await postResult(job.jobId, true, { data });
     stats.jobsOk++;
+    stats.byType[job.type] = (stats.byType[job.type] || 0) + 1;
     stats.lastJobAt = Date.now();
     log(`  ✓ ${job.jobId.slice(0, 8)} ${label} ${Date.now() - t0}ms`);
   } catch (e) {
-    await postResult(job.jobId, false, { error: String(e.message || e) });
+    const code = typeof e?.code === "string" ? e.code : undefined;
+    try {
+      await postResult(job.jobId, false, { error: String(e.message || e), ...(code ? { code } : {}) });
+    } catch {}
     stats.jobsFail++;
     stats.lastError = String(e.message || e);
     console.error(`  ✗ ${job.jobId.slice(0, 8)} ${label} FAIL: ${e.message || e}`);
   }
 }
 
-async function pollLoop() {
-  log(`polling ${RENDER_URL}/__bridge/poll (outbound long-poll) - press Ctrl+C to stop`);
-  let backoff = 0;
-  while (!exiting) {
-    stats.polls++;
-    try {
-      await pollOnce();
-      backoff = 0;
-    } catch (e) {
-      backoff = Math.min((backoff || 1) * 2, 15_000);
-      stats.lastError = String(e.message || e);
-      console.error(`poll error, retry in ${backoff}ms: ${e.message}`);
-      await sleep(backoff);
-    }
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
 // Status page - http://localhost:7878
-// ONE place to look. No more "BRIDGE NOT OPEN" guessing: it
-// shows the laptop's view (poll loop alive + DB up) and pings
-// Render's /__bridge/status (Render's view of the laptop) and
-// shows BOTH. Green dot = connected, red dot = not.
-// ─────────────────────────────────────────────────────────────
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function statusPageHtml() {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WeildBuild bridge</title><style>
   body{font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;background:#0f1115;color:#e6e6e6;margin:0;padding:24px}
-  .card{max-width:720px;margin:0 auto;background:#1a1d24;border:1px solid #2a2f3a;border-radius:12px;padding:24px}
+  .card{max-width:760px;margin:0 auto;background:#1a1d24;border:1px solid #2a2f3a;border-radius:12px;padding:24px}
   h1{font-size:20px;margin:0 0 4px}.sub{color:#8b93a7;margin:0 0 20px}
   .row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #2a2f3a}
   .dot{width:14px;height:14px;border-radius:50%;flex:0 0 auto}
@@ -484,39 +542,44 @@ function statusPageHtml() {
   .wait{background:#f5a623;box-shadow:0 0 8px #f5a62380}
   .label{flex:1}.small{color:#8b93a7;font-size:12px}
   code{background:#0f1115;padding:2px 6px;border-radius:4px}
-  .stats{margin-top:16px;display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  .stats{margin-top:16px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
   .stat{background:#0f1115;padding:10px;border-radius:6px}
   .stat b{display:block;font-size:18px}.stat span{color:#8b93a7;font-size:12px}
-  a{color:#5b9dff}button{font:inherit;background:#2a2f3a;color:#e6e6e6;border:1px solid #3a3f4a;border-radius:6px;padding:6px 12px;cursor:pointer}
 </style></head><body><div class="card">
-<h1>WeildBuild bridge</h1>
-<p class="sub">The laptop worker. Polls <code>${RENDER_URL}</code> over outbound HTTPS.</p>
+<h1>WeildBuild bridge <span class="small">v${BRIDGE_VERSION}</span></h1>
+<p class="sub">The laptop worker. Polls <code>${esc(RENDER_URL)}</code> over outbound HTTPS.</p>
 <div id="r"></div>
 <div class="stats">
   <div class="stat"><b id="ok">0</b><span>jobs completed</span></div>
   <div class="stat"><b id="fail">0</b><span>jobs failed</span></div>
   <div class="stat"><b id="polls">0</b><span>poll cycles</span></div>
   <div class="stat"><b id="last">never</b><span>last successful job</span></div>
+  <div class="stat"><b id="in">0</b><span>received (compressed)</span></div>
+  <div class="stat"><b id="out">0</b><span>sent</span></div>
 </div>
-<p class="small" style="margin-top:18px">Stop the bridge: double-click <code>stop.bat</code> next to <code>laptop-bridge.mjs</code>.<br>
-Open a SQL console: double-click <code>db.bat</code>.<br>
-Reset the database: in <code>db.bat</code> type <code>RESET</code>.</p>
+<p class="small" style="margin-top:18px">Stop: <code>stop.bat</code> &nbsp; SQL console: <code>db.bat</code> &nbsp; Update now: <code>update-bridge.bat</code></p>
 </div><script>
+const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+' MB' : Math.round(n/1024)+' KB';
 async function go(){
   const r = document.getElementById('r');
   try {
     const j = await fetch('/api/status').then(r=>r.json());
     const dot = (b,wait)=>'<span class="dot '+(b?'ok':(wait?'wait':'bad'))+'"></span>';
     const ago = s => s < 0 ? 'never' : (s < 60 ? s+'s ago' : Math.floor(s/60)+'m ago');
+    const fs = j.fastStore || {};
     r.innerHTML =
       '<div class="row">'+dot(j.pollAlive, j.pollBackoff)+'<div class="label">Poll loop is '+(j.pollAlive?'alive':'backing off')+'</div><div class="small">'+(j.pollBackoff?('retry in '+j.pollBackoff+'ms'):'')+'</div></div>'
       + '<div class="row">'+dot(j.dbUp)+'<div class="label">Local database (embedded Postgres on :'+j.pgPort+')</div><div class="small">'+(j.dbUp?'running':'down')+'</div></div>'
-      + '<div class="row">'+dot(j.renderSeesLaptop)+'<div class="label">Render sees this laptop</div><div class="small">'+(j.renderSeesLaptop?'connected - Render accepts jobs':'not yet - Render says <code>connected:false</code>. Wait for the next poll, or check INTERNAL_TOKEN.')+'</div></div>'
-      + '<div class="row"><span class="dot '+(j.lastError?'bad':'ok')+'"></span><div class="label">Last error</div><div class="small">'+(j.lastError||'none')+'</div></div>';
+      + '<div class="row">'+dot(j.renderSeesLaptop)+'<div class="label">Render sees this laptop</div><div class="small">'+(j.renderSeesLaptop?'connected':'not yet. Wait for the next poll, or check INTERNAL_TOKEN.')+'</div></div>'
+      + '<div class="row">'+dot(fs.pending === 0, fs.pending > 0 && fs.pending < 50)+'<div class="label">Writes waiting on Render to reach this laptop</div><div class="small">'+(fs.pending||0)+' pending'+(fs.degraded?' (Render is in direct mode: this laptop was not answering)':'')+'</div></div>'
+      + '<div class="row">'+dot(j.updaterOk, !j.updaterOk && j.updaterChecked)+'<div class="label">Auto-update</div><div class="small">'+esc(j.updaterText||'')+'</div></div>'
+      + '<div class="row"><span class="dot '+(j.lastError?'bad':'ok')+'"></span><div class="label">Last error</div><div class="small">'+esc(j.lastError||'none')+'</div></div>';
     document.getElementById('ok').textContent = j.ok;
     document.getElementById('fail').textContent = j.fail;
     document.getElementById('polls').textContent = j.polls;
     document.getElementById('last').textContent = j.lastJobAt ? ago(Math.floor((Date.now()-j.lastJobAt)/1000)) : 'never';
+    document.getElementById('in').textContent = kb(j.bytesIn);
+    document.getElementById('out').textContent = kb(j.bytesOut);
   } catch(e){ r.innerHTML = '<div class="row"><span class="dot bad"></span><div class="label">'+e+'</div></div>'; }
 }
 go(); setInterval(go, 3000);
@@ -525,19 +588,18 @@ go(); setInterval(go, 3000);
 
 let pollAlive = false;
 let pollBackoff = 0;
+let renderStatus = null;
+let updaterInfo = { ok: true, checked: false, text: "not checked yet" };
+const startedAt = Date.now();
 
-async function renderSeesLaptop() {
-  // The laptop asks Render: "do you see me?" - Render's
-  // /__bridge/status is unauthenticated on purpose (it carries no
-  // secrets, just a boolean + counts). The token is NOT in the
-  // URL anymore (the original leaked it in Render's access logs).
+async function refreshRenderStatus() {
   try {
     const r = await fetch(`${RENDER_URL}/__bridge/status`, { signal: AbortSignal.timeout(5000) });
-    if (!r.ok) return false;
-    const j = await r.json();
-    return !!(j && j.connected);
-  } catch { return false; }
+    if (!r.ok) { renderStatus = null; return; }
+    renderStatus = await r.json();
+  } catch { renderStatus = null; }
 }
+setInterval(() => { void refreshRenderStatus(); }, 5000).unref();
 
 function startStatusServer() {
   statusServer.on("request", async (req, res) => {
@@ -548,18 +610,20 @@ function startStatusServer() {
     }
     if (req.url === "/api/status") {
       let dbUp = false;
-      try {
-        if (prisma) await prisma.$queryRaw`SELECT 1`;
-        dbUp = !!prisma;
-      } catch {}
-      const render = await renderSeesLaptop();
+      try { if (prisma) { await prisma.$queryRaw`SELECT 1`; dbUp = true; } } catch {}
+      if (!renderStatus) await refreshRenderStatus();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
+        version: BRIDGE_VERSION,
         pollAlive, pollBackoff,
         dbUp, pgPort: PG_PORT,
-        renderSeesLaptop: render,
-        ok: stats.jobsOk, fail: stats.jobsFail, polls: stats.polls,
+        renderSeesLaptop: !!(renderStatus && renderStatus.connected),
+        fastStore: renderStatus?.fastStore || null,
+        caps: CAPS,
+        updaterOk: updaterInfo.ok, updaterChecked: updaterInfo.checked, updaterText: updaterInfo.text,
+        ok: stats.jobsOk, fail: stats.jobsFail, polls: stats.polls, byType: stats.byType,
         lastJobAt: stats.lastJobAt, lastError: stats.lastError,
+        bytesIn: stats.bytesIn, bytesOut: stats.bytesOut,
         uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
       }));
       return;
@@ -568,52 +632,118 @@ function startStatusServer() {
   });
 }
 
-// ─────────────────────────────────────────────────────────────
-// Shutdown.
-// ─────────────────────────────────────────────────────────────
+// Graceful stop + restart
+const STOP_FLAG = path.join(__dirname, "stop-now.flag");
+const RESTART_MARKERS = path.join(__dirname, ".bridge-restarts");
 let exiting = false;
-let startedAt = Date.now();
-async function shutdown() {
+let restartAfterExit = false;
+let npmInstallAfterExit = false;
+
+async function shutdown(reason, { restart = false, npmInstall = false } = {}) {
   if (exiting) return;
   exiting = true;
-  log("shutting down…");
-  try { if (pg) await pg.stop(); } catch {}
+  restartAfterExit = restart;
+  npmInstallAfterExit = npmInstall;
+  log(`shutting down (${reason})…`);
   try { if (prisma) await prisma.$disconnect(); } catch {}
-  try { if (statusServer) statusServer.close(); } catch {}
+  try { if (pg) await pg.stop(); } catch {}
+  try { if (statusServer) { statusServer.close(); await new Promise((r) => setTimeout(r, 200)); } } catch {}
+  try { fs.unlinkSync(STOP_FLAG); } catch {}
+  if (restartAfterExit) {
+    // The port is free now, so the new process can take the lock.
+    const visible = !!process.stdout.isTTY;
+    log("restart: launching a new bridge process");
+    try {
+      if (npmInstallAfterExit) {
+        log("restart: package-lock.json changed, running npm install…");
+        try {
+          execSync("npm install --no-audit --no-fund", { cwd: __dirname, stdio: "ignore", shell: process.platform === "win32" });
+        } catch (e) { warn("npm install failed, starting anyway: " + String(e?.message || e).split("\n")[0]); }
+      }
+      if (visible && process.platform === "win32") {
+        spawn("cmd.exe", ["/c", "start", "WeildBuild Bridge", "node", path.join(__dirname, "laptop-bridge.mjs")], { cwd: __dirname, detached: true, stdio: "ignore", windowsHide: false });
+      } else {
+        spawn(process.execPath, [path.join(__dirname, "laptop-bridge.mjs")], { cwd: __dirname, detached: true, stdio: "ignore", windowsHide: true });
+      }
+    } catch (e) {
+      warn("could not relaunch the bridge: " + String(e?.message || e));
+    }
+  }
   process.exit(0);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+
+/** Count recent starts; a bridge that keeps dying right after an update rolls the update back. */
+function noteStart() {
+  const nowMs = Date.now();
+  let starts = [];
+  try { starts = JSON.parse(fs.readFileSync(RESTART_MARKERS, "utf8")).filter((t) => nowMs - t < 10 * 60_000); } catch {}
+  starts.push(nowMs);
+  try { fs.writeFileSync(RESTART_MARKERS, JSON.stringify(starts)); } catch {}
+  return starts.length;
+}
+
+function watchStopFlag() {
+  const timer = setInterval(() => {
+    if (exiting) return;
+    if (fs.existsSync(STOP_FLAG)) void shutdown("stop-now.flag");
+  }, 1000);
+  timer.unref();
+}
+
+process.on("SIGINT", () => { void shutdown("Ctrl+C"); });
+process.on("SIGTERM", () => { void shutdown("SIGTERM"); });
 process.on("unhandledRejection", (e) => {
   console.error("✗ unexpected error:", e instanceof Error ? (e.stack || e.message) : e);
-  shutdown();
 });
 process.on("uncaughtException", (e) => {
   console.error("✗ unexpected error:", e instanceof Error ? (e.stack || e.message) : e);
-  shutdown();
 });
 
-// ─────────────────────────────────────────────────────────────
-// Main.
-// ─────────────────────────────────────────────────────────────
+// Main
 async function main() {
-  await acquireLock(); // single-instance guard = the status port
+  await acquireLock();
   startStatusServer();
   log(`status page: http://localhost:${STATUS_PORT}  (open this in a browser - ONE place to look)`);
+  log(`bridge v${BRIDGE_VERSION}, capabilities: ${CAPS.join(",")}`);
+  const starts = noteStart();
   try {
     await boot();
-  } catch {
+  } catch (e) {
     console.error("✗ boot failed - fix the error above and start the bridge again (start.bat).");
+    // A crash loop right after an update: put the previous files back
+    // once and start again from them.
+    if (starts >= 4 && UPDATE_CHECK) {
+      try {
+        const { restoreLastBackup } = await import("./bridge-updater.mjs");
+        if (restoreLastBackup(__dirname, log)) {
+          log("previous bridge files restored after repeated failed starts, starting again");
+          try { if (statusServer) statusServer.close(); } catch {}
+          spawn(process.execPath, [path.join(__dirname, "laptop-bridge.mjs")], { cwd: __dirname, detached: true, stdio: "ignore", windowsHide: true });
+          process.exit(0);
+        }
+      } catch {}
+    }
+    try { if (statusServer) statusServer.close(); } catch {}
     process.exit(1);
   }
-  prisma = await loadPrismaClient();
-  // Wrap pollLoop so the status page can see backoff state.
-  const _pollOnce = pollOnce;
+  watchStopFlag();
+
+  if (UPDATE_CHECK) {
+    // The updater runs in-process, after the worker is already serving
+    // jobs, so an update never delays or blocks the database.
+    setTimeout(() => { void runUpdater("start-up"); }, 15_000);
+    const hours = parseFloat(process.env.BRIDGE_UPDATE_INTERVAL_HOURS || "6");
+    if (hours > 0) setInterval(() => { void runUpdater("schedule"); }, hours * 3600_000).unref();
+  } else {
+    updaterInfo = { ok: true, checked: true, text: "disabled (BRIDGE_UPDATE_CHECK=0)" };
+    log("auto-update disabled by BRIDGE_UPDATE_CHECK=0");
+  }
+
   let backoff = 0;
   while (!exiting) {
     pollAlive = true;
     try {
-      await _pollOnce();
+      await pollOnce();
       backoff = 0; pollBackoff = 0;
       stats.polls++;
     } catch (e) {
@@ -624,7 +754,20 @@ async function main() {
       await sleep(backoff);
     }
   }
-  await shutdown();
+}
+
+async function runUpdater(trigger) {
+  try {
+    const { checkAndApply } = await import("./bridge-updater.mjs");
+    const result = await checkAndApply({ dir: __dirname, log, env: process.env });
+    updaterInfo = { ok: !result.error, checked: true, text: result.summary };
+    if (result.error) warn(`update check (${trigger}): ${result.error}`);
+    else log(`update check (${trigger}): ${result.summary}`);
+    if (result.restartNeeded) await shutdown("bridge update applied", { restart: true, npmInstall: result.npmInstall });
+  } catch (e) {
+    updaterInfo = { ok: false, checked: true, text: String(e?.message || e) };
+    warn(`update check (${trigger}) crashed: ${e?.message || e}`);
+  }
 }
 
 main();

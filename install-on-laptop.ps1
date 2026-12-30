@@ -1,6 +1,4 @@
-# ═══════════════════════════════════════════════════════════
 # WeildBuild Bridge - laptop setup (Windows 10/11, PowerShell 5.1+)
-# ═══════════════════════════════════════════════════════════
 # HOW TO RUN:  double-click  install.bat  in this same folder.
 #
 # What it does (4 steps, no admin anywhere):
@@ -18,7 +16,6 @@
 #   5. start the bridge now (hidden, by the scheduled task)
 #
 # Re-run any time - it skips anything already done.
-# ═══════════════════════════════════════════════════════════
 
 #requires -Version 5.1
 [CmdletBinding()]
@@ -203,8 +200,13 @@ DATABASE_URL=postgresql://postgres:$pgPassword@127.0.0.1:$pgPort/weildbuild
    If Render says "connected:false", wait 30s and refresh -
    the laptop just hasn't polled yet. If it stays false, your
    INTERNAL_TOKEN in .env does not match Render's.
- * Stop it:   double-click  stop.bat
- * DB console: double-click  db.bat   (type RESET to wipe + restart)
+ * Stop it:   double-click  stop.bat   (clean stop, Postgres is shut
+             down properly)
+ * DB console: double-click  db.bat   (type RESET to wipe, UNPACK-WORLDS
+             to convert game worlds back to plain JSON for an older server)
+ * Updates:  the bridge checks GitHub by itself (at start-up and every
+             6 hours), installs new files safely and restarts. To check
+             now: double-click  update-bridge.bat
  * Re-run install.bat after any change (it is idempotent).
 ============================================================
 "@ -ForegroundColor Green

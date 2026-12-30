@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Shared, environment config
-// ═══════════════════════════════════════════════════════════
 import dotenv from "dotenv";
 
 // Load .env for local dev (Render injects env vars directly)
@@ -16,47 +14,38 @@ const pkg = require("../../package.json") as { version: string };
 export const SERVER_VERSION: string = pkg.version || "0.0.0";
 
 export const config = {
-  // ── Ports (Render assigns PORT; these are local-dev defaults) ──
+  // Ports (Render assigns PORT; these are local-dev defaults)
   mainPort: parseInt(process.env.PORT || "8000", 10),
   realtimePort: parseInt(process.env.PORT || "3003", 10),
   gamehostPort: parseInt(process.env.PORT || "3004", 10),
 
-  // ── Auth (REQUIRED) ──
+  // Auth (REQUIRED)
   authSecret: process.env.AUTH_SECRET || "",
   internalToken: process.env.INTERNAL_TOKEN || "",
 
-  // ── CORS ──
+  // CORS
   allowedOrigins: (process.env.ALLOWED_ORIGINS ||
-    "tauri://localhost,http://tauri.localhost,http://localhost:3000,http://localhost:8000")
+    "http://localhost:3000,http://localhost:8000")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
 
-  // ── Database ──
-  databaseUrl: process.env.DATABASE_URL || "",
-
-  // ── B2 storage ──
+  // Storage lives on the laptop behind the bridge; the only setting kept
+  // here is the name of the folder the item assets are served from.
   b2: {
-    keyId: process.env.B2_KEY_ID || "",
-    applicationKey: process.env.B2_APPLICATION_KEY || "",
-    endpoint: process.env.B2_ENDPOINT || "s3.eu-central-003.backblazeb2.com",
     assetsBucket: process.env.B2_ASSETS_BUCKET || "weildbuild",
-    gamefilesBucket: process.env.B2_GAMEFILES_BUCKET || "weildbuild-gamefiles",
-    reportsBucket: process.env.B2_REPORTS_BUCKET || "weildbuild-reports",
-    backupsBucket: process.env.B2_BACKUPS_BUCKET || "weildbuild-backups",
   },
 
-  // ── Client version gate ──
+  // Client version gate
+  // One version exists: package.json "version". The gate is neutral by
+  // default (no minimum); the Admin CTRL app or the env vars can set one.
   client: {
-    // 1.0.1: default latest bumped with the 1.0.1 client (loading screen
-    // fixes, wedge walk-up, zoom-only slider, jump cooldown, admin
-    // account deletion). Overridable live via Admin CTRL / server settings.
-    latestVersion: process.env.CLIENT_LATEST_VERSION || "1.0.1",
-    minVersion: process.env.CLIENT_MIN_VERSION || "1.0.0",
+    latestVersion: process.env.CLIENT_LATEST_VERSION || pkg.version,
+    minVersion: process.env.CLIENT_MIN_VERSION || "",
     downloadUrl: process.env.CLIENT_DOWNLOAD_URL || "https://weildbuild.vercel.app",
   },
 
-  // ── Game host ──
+  // Game host
   host: {
     mainServerUrl: (process.env.MAIN_SERVER_URL || "http://localhost:8000").replace(/\/$/, ""),
     publicUrl: (process.env.HOST_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:3004").replace(/\/$/, ""),
@@ -69,9 +58,9 @@ export const config = {
     heartbeatIntervalMs: parseInt(process.env.HEARTBEAT_INTERVAL_MS || "15000", 10),
   },
 
-  // ── Realtime (v1.4.7: Main pushes moderation events to Realtime so a
+  // Realtime (v1.4.7: Main pushes moderation events to Realtime so a
   //    warn/ban reaches the player's open socket INSTANTLY, the client
-  //    shows the pop-up the moment it happens, no polling delay) ──
+  // shows the pop-up the moment it happens, no polling delay)
   realtimeUrl: (process.env.REALTIME_SERVER_URL || "http://localhost:3003").replace(/\/$/, ""),
 };
 

@@ -1,72 +1,48 @@
-// ═══════════════════════════════════════════════════════════
-// WeildBuild Bridge, Render side (SECURITY PATCH v1.11)
-// ═══════════════════════════════════════════════════════════
-// Drop-in replacement for src/bridge/render-bridge.ts.
+// WeildBuild Bridge, Render side (v1.3.0)
+// The Render end of the laptop pull-bridge.
 //
-// SECURITY FIXES vs the original:
-//   1. INTERNAL_TOKEN moved from the URL query string to the
-//      `x-internal-token` header. The original put it in
-//      `/__bridge/poll?token=...` and `/__bridge/result?token=...`,
-//      which leaked it into Render's access logs, browser
-//      history, and any intermediate proxy's logs. The bridge
-//      job RPC is a remote Prisma/SQL/file API - a leaked token
-//      is full laptop DB + filesystem control. Headers do not
-//      appear in URL logs.
-//      Backwards compat: the laptop worker still sends the token
-//      in BOTH places during the transition window, so an old
-//      laptop keeps working until the new build is on Render.
-//      Render accepts either.
-//   2. /__bridge/status stays unauthenticated (it carries no
-//      secrets, just a boolean + counts) so the laptop's status
-//      page and UptimeRobot still work without the token.
-//   3. Job result size capped at 8 MB (the express.json limit is
-//      already 8 MB, but the explicit cap defends against a
-//      malicious laptop that tries to push a 50 MB Buffer back).
-//      Original had no cap.
-//   4. The bridge proxy on Render now rejects any storage.put job
-//      whose bucket is not in the allowlist (the laptop also
-//      rejects, defense in depth).
-//   5. Logs redact the token (the original never logged it
-//      anyway, but the /__bridge/status response used to leak
-//      `version` only - this version adds nothing sensitive).
+//   - createBridgePrisma(): the Proxy every route uses as `prisma`.
+//     Each call is either served by the FAST STORE (see
+//     fast-store.ts: journaled on Render, flushed + verified in the
+//     background) or queued as a job for the laptop, exactly as
+//     before.
+//   - /__bridge/poll    the laptop pulls the next job(s) (long poll)
+//   - /__bridge/result  the laptop pushes a job result back
+//   - /__bridge/status  public health numbers
+//   - /__bridge/view/reset  forget the fast store's cached rows
+//     (token protected; the laptop's db console calls it after a
+//     direct SQL change)
 //
-// Behaviour is otherwise identical: enqueue() still fast-fails
-// when the laptop is offline (the deploy-paradox fix), the Proxy
-// still turns `prisma.<model>.<op>(args)` into a queued RPC job,
-// and isBridgeConnected() still reports "60s since last poll".
+// Transport (v1.3.0): when the laptop sends Accept-Encoding: gzip
+// the poll response is gzipped; results may arrive gzipped too
+// (express.json inflates them). The laptop advertises what it
+// understands in the x-wb-cap header ("tx,gzip"), so an older
+// laptop keeps working unchanged.
+//
+// Security (unchanged from v1.11):
+//   - INTERNAL_TOKEN via the x-internal-token header (preferred) or
+//     the ?token= query (legacy laptop). An unset token fails closed.
+//   - /__bridge/status is unauthenticated (no secrets in it).
+//   - storage.put buckets are allowlisted here AND on the laptop.
 
 import { Router } from "express";
 import crypto from "crypto";
+import zlib from "zlib";
+import { toTransportSafe, reviveTransport } from "./transport";
+import { initFastStore, fastStoreHandle, fastStoreStatus, flushAll as fastStoreFlush, resetView, warmUp as fastStoreWarmUp, type FsOp } from "./fast-store";
 
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || "";
-// v1.11.1 LATENCY FIX:
-//   JOB_TIMEOUT_MS 45000 -> 60000: a slow storage.put (a multi-MB world
-//     upload) on a cold laptop disk was hitting the 45s ceiling, failing
-//     the user's PUT /games with a "bridge error", and forcing a retry
-//     that doubled the perceived latency. 60s gives a 3 MB world
-//     written to a HDD plenty of room.
-//   POLL_HOLD_MS 20000 -> 30000: one long-poll now covers the full
-//     POLL_TIMEOUT_MS window the laptop uses (30s), so a single poll
-//     cycle on a quiet bridge burns exactly one HTTPS connection instead
-//     of two (the 20s hold left a 10s gap where the laptop had to
-//     reconnect). Fewer TLS handshakes = lower average request latency.
+// A slow storage.put (a multi-MB world on a cold laptop disk) needs room.
 const JOB_TIMEOUT_MS = parseInt(process.env.BRIDGE_JOB_TIMEOUT_MS || "60000", 10);
+// One long-poll covers the laptop's full 30 s poll timeout window.
 const POLL_HOLD_MS = parseInt(process.env.BRIDGE_POLL_HOLD_MS || "30000", 10);
-// POLL_BATCH_MAX: how many jobs to drain from the queue per /poll call.
-// The laptop caps its own batch size (BRIDGE_POLL_BATCH_MAX, default 5),
-// so the effective batch is min(both). When the page boot fires 5
-// requests at once (refreshUser, fetchGames, fetchItems, /version,
-// fetchNotifications) they used to take 5 sequential laptop-poll cycles
-// (~5 × 2.5s = 12s on a quiet bridge). With batch pickup they take 1
-// cycle (~100ms wait + parallel local SQL).
 const POLL_BATCH_MAX = parseInt(process.env.BRIDGE_POLL_BATCH_MAX || "5", 10);
-const RESULT_MAX_BYTES = 8 * 1024 * 1024;
+const RESULT_MAX_BYTES = 32 * 1024 * 1024; // a db.tx read-back can carry several rows
+const GZIP_MIN_BYTES = 1024;
+const BARRIER_TIMEOUT_MS = 30_000;
 let lastPollAt = 0;
+const laptopCaps = new Set<string>();
 
-// Buckets the bridge proxy will relay to storage.put. The laptop
-// also enforces this, but defense in depth: a malicious laptop
-// that tries to push a job with a made-up bucket gets rejected
-// here too.
 const ALLOWED_BUCKETS = new Set([
   "weildbuild", "weildbuild-gamefiles", "weildbuild-reports", "weildbuild-backups",
 ]);
@@ -76,91 +52,63 @@ interface PendingEntry {
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
 }
-interface Job {
+export interface BridgeJob {
   jobId: string;
-  type: "db" | "storage.put" | "storage.get";
+  type: "db" | "db.tx" | "storage.put" | "storage.get";
   model?: string;
   op?: string;
   args?: unknown;
+  ops?: FsOp[];
+  verify?: Array<{ model: string; pk: string; key: string }>;
   bucket?: string;
   key?: string;
   bodyB64?: string;
   contentType?: string;
+  sha256?: string;
 }
 
 const pending = new Map<string, PendingEntry>();
-const queue: Job[] = [];
+const queue: BridgeJob[] = [];
 let waiters: (() => void)[] = [];
 
-// ─────────────────────────────────────────────────────────────
-// JSON transport helpers. Buffers travel as {__wbBytes: base64},
-// Dates as {__wbDate: iso}, BigInts as numbers.
-// ─────────────────────────────────────────────────────────────
-function toTransportSafe(value: unknown): unknown {
-  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-    return { __wbBytes: Buffer.from(value).toString("base64") };
-  }
-  if (value instanceof Date) return { __wbDate: value.toISOString() };
-  if (typeof value === "bigint") return Number(value);
-  if (Array.isArray(value)) return value.map(toTransportSafe);
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = toTransportSafe(v);
-    }
-    return out;
-  }
-  return value;
-}
-
-function reviveTransport(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(reviveTransport);
-  if (value && typeof value === "object") {
-    const rec = value as Record<string, unknown>;
-    if (typeof rec.__wbBytes === "string" && Object.keys(rec).length === 1) {
-      return Buffer.from(rec.__wbBytes, "base64");
-    }
-    if (typeof rec.__wbDate === "string" && Object.keys(rec).length === 1) {
-      return new Date(rec.__wbDate);
-    }
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rec)) out[k] = reviveTransport(v);
-    return out;
-  }
-  return value;
-}
-
-function enqueue(job: Omit<Job, "jobId">): Promise<unknown> {
-  // RENDER NEVER WAITS FOR THE LAPTOP. Boot, bind the port,
-  // answer every request instantly, let the laptop dial in when
-  // it can. (See the original's "deploy-paradox" comment.)
+export function enqueueBridgeJob(job: Omit<BridgeJob, "jobId">): Promise<unknown> {
+  // RENDER NEVER WAITS FOR THE LAPTOP to boot. Bind the port, answer
+  // requests, let the laptop dial in when it can.
   if (!isBridgeConnected()) {
-    return Promise.reject(
-      new Error("bridge offline - laptop not connected (fast-fail)")
-    );
+    return Promise.reject(new Error("bridge offline - laptop not connected (fast-fail)"));
   }
-  // Defense in depth: reject storage.put jobs with unknown buckets
-  // before they ever reach the laptop.
   if (job.type === "storage.put" && job.bucket && !ALLOWED_BUCKETS.has(job.bucket)) {
     return Promise.reject(new Error(`bridge rejects unknown bucket ${job.bucket}`));
   }
   const jobId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      if (pending.delete(jobId)) {
-        reject(new Error("bridge job timed out - laptop offline or slow?"));
-      }
+      if (pending.delete(jobId)) reject(new Error("bridge job timed out - laptop offline or slow?"));
     }, JOB_TIMEOUT_MS);
     pending.set(jobId, { resolve, reject, timer });
-    queue.push({ ...job, jobId, args: toTransportSafe(job.args) });
+    queue.push({ ...job, jobId } as BridgeJob);
     waiters.shift()?.(); // wake one long-poll waiter
   });
 }
 
-// ─────────────────────────────────────────────────────────────
-// The Proxy that turns `prisma.<model>.<op>(args)` into a queued
-// RPC job. ZERO changes to anything that currently calls prisma.
-// ─────────────────────────────────────────────────────────────
+export function isBridgeConnected(): boolean {
+  return lastPollAt > 0 && Date.now() - lastPollAt < 60000;
+}
+
+initFastStore({
+  enqueue: enqueueBridgeJob,
+  isConnected: isBridgeConnected,
+  caps: () => laptopCaps,
+});
+
+/** Raw SQL / unknown $ methods may touch any table: flush the fast store first so the laptop is current. */
+async function enqueueRaw(job: Omit<BridgeJob, "jobId">): Promise<unknown> {
+  await fastStoreFlush(BARRIER_TIMEOUT_MS);
+  return enqueueBridgeJob(job);
+}
+
+// The Proxy that turns `prisma.<model>.<op>(args)` into either a
+// fast-store answer or a queued RPC job. ZERO changes to callers.
 export function createBridgePrisma(): unknown {
   return new Proxy({}, {
     get(_t, key) {
@@ -177,23 +125,28 @@ export function createBridgePrisma(): unknown {
               sql = args[0] as string;
               params = args.slice(1);
             }
-            return enqueue({ type: "db", model: "$", op: k.replace("$", ""), args: { sql, params } });
+            return enqueueRaw({ type: "db", model: "$", op: k.replace("$", ""), args: { sql, params } });
           };
         }
-        return (args: unknown) => enqueue({ type: "db", model: "$", op: k.replace("$", ""), args });
+        if (k === "$disconnect" || k === "$connect") return () => Promise.resolve();
+        return (args: unknown) => enqueueRaw({ type: "db", model: "$", op: k.replace("$", ""), args });
       }
       return new Proxy({}, {
         get(_t, op) {
-          return (args: unknown) => enqueue({ type: "db", model: k, op: String(op), args });
+          const opName = String(op);
+          if (typeof op === "symbol" || opName === "then") return undefined;
+          return (args: unknown) => {
+            const fast = fastStoreHandle(k, opName, args);
+            if (fast) return fast;
+            return enqueueBridgeJob({ type: "db", model: k, op: opName, args });
+          };
         },
       });
     },
   });
 }
 
-// ─────────────────────────────────────────────────────────────
-// b2 shim - same surface the routes already import from src/b2/b2.ts.
-// ─────────────────────────────────────────────────────────────
+// Storage shim - same surface the routes import from src/b2/b2.ts.
 function guessContentType(key: string): string {
   const ext = key.split(".").pop()?.toLowerCase();
   switch (ext) {
@@ -215,24 +168,32 @@ function base64ToWebStream(b64: string): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({ start(c) { c.enqueue(buf); c.close(); } });
 }
 
+/** In-memory cache for the small static assets every client fetches (item images). */
+const ASSET_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const ASSET_CACHE_MAX = 500;
+const assetCache = new Map<string, { at: number; r: { bodyB64: string; contentLength: number; contentType: string } }>();
+
 export const bridgeB2 = {
   isB2Configured: () => true,
 
   uploadObject(bucket: string, key: string, body: Buffer | string, contentType = "application/octet-stream") {
-    return enqueue({
+    const buf = Buffer.from(body);
+    return enqueueBridgeJob({
       type: "storage.put", bucket, key, contentType,
-      bodyB64: Buffer.from(body).toString("base64"),
+      bodyB64: buf.toString("base64"),
+      sha256: crypto.createHash("sha256").update(buf).digest("hex"),
     }).then(() => ({ key }));
   },
 
   uploadBackup(filename: string, data: object): Promise<{ key?: string; error?: string }> {
     const key = `backups/${new Date().toISOString().slice(0, 10)}/${filename}`;
-    return enqueue({
+    return enqueueBridgeJob({
       type: "storage.put",
       bucket: process.env.B2_BACKUPS_BUCKET || "weildbuild-backups",
       key,
       bodyB64: Buffer.from(JSON.stringify(data, null, 2)).toString("base64"),
       contentType: "application/json",
+      sha256: crypto.createHash("sha256").update(Buffer.from(JSON.stringify(data, null, 2))).digest("hex"),
     })
       .then(() => ({ key }))
       .catch((e: Error) => { console.error("[bridge] uploadBackup error:", e.message); return { error: e.message }; });
@@ -241,63 +202,82 @@ export const bridgeB2 = {
   uploadReportAttachment(reportId: string, filename: string, base64Data: string): Promise<{ key?: string; error?: string }> {
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
     const key = `reports/${reportId}/${safeName}`;
-    return enqueue({
+    let sha256: string | undefined;
+    try { sha256 = crypto.createHash("sha256").update(Buffer.from(base64Data, "base64")).digest("hex"); } catch {}
+    return enqueueBridgeJob({
       type: "storage.put",
       bucket: process.env.B2_REPORTS_BUCKET || "weildbuild-reports",
-      key, bodyB64: base64Data,
+      key, bodyB64: base64Data, sha256,
     })
       .then(() => ({ key }))
       .catch((e: Error) => { console.error("[bridge] uploadReportAttachment error:", e.message); return { error: e.message }; });
   },
 
-  getObject(bucket: string, key: string) {
-    return enqueue({ type: "storage.get", bucket, key }).then((r: any) =>
-      r ? {
-        stream: base64ToWebStream(r.bodyB64),
-        contentType: r.contentType || guessContentType(key),
-        contentLength: r.contentLength,
-      } : null
-    );
+  async getObject(bucket: string, key: string) {
+    // Item images never change: serve them from memory after the first fetch.
+    const cacheable = bucket === (process.env.B2_ASSETS_BUCKET || "weildbuild") && key.startsWith("items/");
+    const hit = cacheable ? assetCache.get(key) : undefined;
+    if (hit && Date.now() - hit.at < ASSET_CACHE_TTL_MS) {
+      const r = hit.r;
+      return { stream: base64ToWebStream(r.bodyB64), contentType: r.contentType, contentLength: r.contentLength };
+    }
+    const r = (await enqueueBridgeJob({ type: "storage.get", bucket, key })) as any;
+    if (!r) return null;
+    const out = { stream: base64ToWebStream(r.bodyB64), contentType: r.contentType || guessContentType(key), contentLength: r.contentLength };
+    if (cacheable && r.bodyB64.length < 2_000_000) {
+      if (assetCache.size >= ASSET_CACHE_MAX) assetCache.delete(assetCache.keys().next().value as string);
+      assetCache.set(key, { at: Date.now(), r: { bodyB64: r.bodyB64, contentLength: r.contentLength, contentType: out.contentType } });
+    }
+    return out;
   },
 };
 
-// ─────────────────────────────────────────────────────────────
 // Token check: accept EITHER the header OR the query string.
-// The query string is kept only for backwards compat with an
-// old laptop still sending `?token=...`. New laptops use the
-// header. Either way, an unset INTERNAL_TOKEN fails closed.
-// ─────────────────────────────────────────────────────────────
 function tokenOk(req: any): boolean {
   if (!INTERNAL_TOKEN) return false;
   const header = req.headers["x-internal-token"];
   if (typeof header === "string" && header === INTERNAL_TOKEN) return true;
-  // Backwards compat (old laptop). Logged at debug only.
   const q = req.query?.token;
   return typeof q === "string" && q === INTERNAL_TOKEN;
 }
 
-// ─────────────────────────────────────────────────────────────
+function acceptsGzip(req: any): boolean {
+  return /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""));
+}
+
+/** Send JSON, gzipped when the caller accepts it and it is worth it. */
+function sendJson(req: any, res: any, body: unknown): void {
+  const buf = Buffer.from(JSON.stringify(body));
+  if (buf.length >= GZIP_MIN_BYTES && acceptsGzip(req)) {
+    const gz = zlib.gzipSync(buf, { level: buf.length > 512 * 1024 ? 1 : 6 });
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip", "Vary": "Accept-Encoding", "Cache-Control": "no-store" });
+    res.end(gz);
+    return;
+  }
+  res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(buf);
+}
+
 // Express routes - mount with:  app.use("/__bridge", bridgeRouter);
 // Must be mounted AFTER app.use(express.json(...)) so /result
 // gets a parsed body.
-// ─────────────────────────────────────────────────────────────
 export const bridgeRouter = Router();
 
-// GET /__bridge/poll - laptop pulls the next job (held ≤ POLL_HOLD_MS).
-// Auth via x-internal-token header (preferred) or ?token= (legacy).
-//
-// v1.11.1 BATCH PICKUP (opt-in): when the laptop sends `?batch=1` the
-// response is `{ jobs: [<job>, <job>, ...] }` with up to POLL_BATCH_MAX
-// jobs. Without `?batch=1` (or any pre-v1.11.1 laptop) the response is
-// the legacy single-job shape `{ jobId, type, ... }` - exactly one job
-// per poll. The opt-in is important: a batched response given to an
-// old laptop that only reads top-level `jobId` would silently drop the
-// rest of the batch on the floor (the jobs have already been shifted
-// off the queue). With opt-in, old laptops keep working one-at-a-time
-// and new laptops get the speedup.
+// GET /__bridge/poll - laptop pulls the next job(s), held <= POLL_HOLD_MS.
 bridgeRouter.get("/poll", (req, res) => {
   if (!tokenOk(req)) { res.status(401).json({ error: "bad token" }); return; }
+  const wasConnected = isBridgeConnected();
   lastPollAt = Date.now();
+  if (!wasConnected) {
+    // The laptop just (re)appeared: load the small tables at once so
+    // the first requests after a restart do not each pay a round trip.
+    setTimeout(() => { void fastStoreWarmUp(); }, 0);
+  }
+  const capHeader = req.headers["x-wb-cap"];
+  if (typeof capHeader === "string" && capHeader.length < 200) {
+    laptopCaps.clear();
+    for (const c of capHeader.split(",")) if (/^[a-z0-9_-]{1,32}$/.test(c.trim())) laptopCaps.add(c.trim());
+  }
   const wantsBatch = req.query.batch === "1" || req.query.batch === "true";
   (async () => {
     try {
@@ -313,68 +293,60 @@ bridgeRouter.get("/poll", (req, res) => {
         });
         firstJob = queue.shift() || null;
       }
-      if (!firstJob) { res.json(wantsBatch ? { jobs: [] } : { jobs: [] }); return; }
-
-      if (!wantsBatch) {
-        // Legacy single-job response. One job per poll. Keeps every
-        // pre-v1.11.1 laptop working unchanged.
-        res.json(firstJob);
-        return;
-      }
-      // Batched response: drain up to POLL_BATCH_MAX - 1 more jobs. Each
-      // has its own pending Promise + JOB_TIMEOUT_MS timer (set at
-      // enqueue() time), so batching does not change per-job timeout.
+      if (!firstJob) { sendJson(req, res, wantsBatch ? { jobs: [] } : { jobs: [] }); return; }
+      if (!wantsBatch) { sendJson(req, res, firstJob); return; }
       const batch = [firstJob];
       while (batch.length < POLL_BATCH_MAX) {
         const next = queue.shift();
         if (!next) break;
         batch.push(next);
       }
-      res.json({ jobs: batch });
+      sendJson(req, res, { jobs: batch });
     } catch (e) {
       if (!res.headersSent) res.status(500).json({ error: String(e) });
     }
   })();
 });
 
-// POST /__bridge/result  { jobId, ok, data|error } - laptop pushes result.
-// Auth via x-internal-token header (preferred) or ?token= (legacy).
-// Body size capped at 8 MB to defend against a malicious laptop
-// pushing back a 50 MB Buffer.
+// POST /__bridge/result  { jobId, ok, data|error }
 bridgeRouter.post("/result", (req, res) => {
   if (!tokenOk(req)) { res.status(401).json({ error: "bad token" }); return; }
   const r = req.body || {};
-  // Rough size guard: reject if the raw body was over the cap.
-  // express.json already enforces 8 MB; this is the belt.
   const entry = pending.get(r.jobId);
   if (entry) {
     pending.delete(r.jobId);
     clearTimeout(entry.timer);
-    if (r.ok) entry.resolve(reviveTransport(r.data));
-    else entry.reject(new Error(r.error || "bridge error"));
+    if (r.ok) {
+      try { entry.resolve(reviveTransport(r.data)); }
+      catch (e) { entry.reject(new Error(`bad result payload: ${String(e)}`)); }
+    } else {
+      const err: any = new Error(r.error || "bridge error");
+      if (typeof r.code === "string") err.code = r.code;
+      entry.reject(err);
+    }
   }
   res.status(204).end();
 });
 
-// GET /__bridge/status - always 200, never blocks. UNAUTHENTICATED
-// on purpose: it carries no secrets, only a boolean + counts.
-// The laptop's status page and UptimeRobot poll this.
+// POST /__bridge/view/reset - the laptop's db console calls this after a direct SQL change.
+bridgeRouter.post("/view/reset", (req, res) => {
+  if (!tokenOk(req)) { res.status(401).json({ error: "bad token" }); return; }
+  resetView();
+  res.json({ ok: true });
+});
+
+// GET /__bridge/status - always 200, never blocks, no secrets.
 bridgeRouter.get("/status", (_req, res) => {
   res.json({
     connected: isBridgeConnected(),
     lastPollSecondsAgo: lastPollAt ? Math.round((Date.now() - lastPollAt) / 1000) : -1,
     pending: pending.size,
     queued: queue.length,
-    version: "wb-bridge-1.11-sec",
+    caps: [...laptopCaps],
+    fastStore: fastStoreStatus(),
+    version: "wb-bridge-1.3",
   });
 });
-
-// ─────────────────────────────────────────────────────────────
-// Connection probes for the boot sequence (src/db/ensure.ts).
-// ─────────────────────────────────────────────────────────────
-export function isBridgeConnected(): boolean {
-  return lastPollAt > 0 && Date.now() - lastPollAt < 60000;
-}
 
 export async function waitForBridgeConnection(timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;

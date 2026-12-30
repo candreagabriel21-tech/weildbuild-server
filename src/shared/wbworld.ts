@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild, .wbworld format, SERVER side (v1.1)
-// ═══════════════════════════════════════════════════════════
 // Node implementation of the exact same encrypted world format the
 // studio uses for File > Export / Import (see platform/src/lib/
 // wbworld.ts). v1.1 makes this the ONE storage format for games:
@@ -108,7 +106,7 @@ export function decryptWbworldBuffer(data: Buffer): any {
   return JSON.parse(jsonBytes.toString("utf8"));
 }
 
-// ─── Base64 transport helpers (the REST API moves worlds as b64) ───
+// Base64 transport helpers (the REST API moves worlds as b64)
 
 export function bufferFromBase64(b64: string): Buffer | null {
   if (typeof b64 !== "string" || b64.length === 0) return null;

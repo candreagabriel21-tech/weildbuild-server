@@ -1,6 +1,4 @@
-// ════════════════════════════════════════════════════════════════════
 // WeildBuild MAIN SERVER - /api/bootstrap  (v1.11.1 LATENCY FIX)
-// ════════════════════════════════════════════════════════════════════
 // One endpoint that returns everything the client needs on boot:
 //   • version gate (was: GET /version)
 //   • authenticated user, or null   (was: GET /api/auth)
@@ -66,7 +64,7 @@ bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
   const rl = await requireRateLimit("general_api", clientIp(req));
   if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
 
-  // ── 1. Version gate (mirrors GET /version) ──
+  // 1. Version gate (mirrors GET /version)
   let version: any;
   try {
     const settings = await withTimeout(getEffectiveSettings(), 2500);
@@ -86,7 +84,7 @@ bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
     };
   }
 
-  // ── 2. Session lookup (mirrors GET /api/auth) ──
+  // 2. Session lookup (mirrors GET /api/auth)
   // No DB hit if there's no token; verifySession is the only cost.
   let username: string | null = null;
   let user: any = null;
@@ -104,7 +102,7 @@ bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
     }
   }
 
-  // ── 3. Parallel data fetch ──
+  // 3. Parallel data fetch
   // The four reads below run as one Promise.all. With the v1.11.1 batched
   // poll on the laptop, all four bridge jobs are picked up in the SAME
   // poll cycle and run concurrently against the local Postgres.

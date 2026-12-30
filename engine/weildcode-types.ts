@@ -1,8 +1,6 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildCode - Trigger-Action Scripting Language for WeildBuild
-// ═══════════════════════════════════════════════════════════════════
 
-// ─── Triggers (Events that fire rules) ───
+// Triggers (Events that fire rules)
 
 export type TriggerType =
   | 'when_created'       // Object spawns into the world
@@ -17,14 +15,14 @@ export type TriggerType =
   | 'when_variable_changes' // A global variable changes
   | 'when_coinflip'      // Coin flip with set chance
   | 'when_condition'     // Condition check (anchored, can collide, has effect, etc.)
-  // ─── v1.5: GAME-level triggers (attached to the game, not a part) ───
+  // v1.5: GAME-level triggers (attached to the game, not a part)
   | 'on_player_join'     // A player joins the game (optional username filter)
   | 'on_player_leave'    // A player leaves the game (optional username filter)
   | 'on_chat_message'    // A player sends a chat message (optional filters)
-  // ─── v7: life-state triggers (rules react to damage + death) ───
+  // v7: life-state triggers (rules react to damage + death)
   | 'on_player_damaged'  // A player's health decreases (rules or void)
   | 'on_player_died'     // A player dies (health hits 0 or the void)
-  // ─── WeLua pass: inventory-item + key triggers ───
+  // WeLua pass: inventory-item + key triggers
   | 'when_used'          // Inventory item: the player USES it while holding it
   | 'when_equipped'      // Inventory item: selected in the item bar (held)
   | 'when_unequipped'    // Inventory item: deselected (put away)
@@ -39,7 +37,7 @@ export interface TriggerParam {
   options?: { label: string; value: string }[];
 }
 
-// ─── v7: comparison operands (the customizable IF condition) ───
+// v7: comparison operands (the customizable IF condition)
 // One side of an if_condition comparison. The editor builds these from a
 // source dropdown + value input; the engine resolves them to a number or
 // string at run time.
@@ -382,7 +380,7 @@ export const TRIGGER_DEFINITIONS: TriggerDefinition[] = [
       { key: 'checkInterval', label: 'Check interval (seconds)', type: 'number', default: 0.5 },
     ],
   },
-  // ─── v1.5: game-level triggers ───
+  // v1.5: game-level triggers
   {
     type: 'on_player_join',
     label: 'When a player joins',
@@ -434,7 +432,7 @@ export const TRIGGER_DEFINITIONS: TriggerDefinition[] = [
       },
     ],
   },
-  // ─── v7: life-state triggers ───
+  // v7: life-state triggers
   {
     type: 'on_player_damaged',
     label: 'When a player takes damage',
@@ -467,7 +465,7 @@ export const TRIGGER_DEFINITIONS: TriggerDefinition[] = [
   },
 ];
 
-// ─── Actions (Things that happen when a trigger fires) ───
+// Actions (Things that happen when a trigger fires)
 
 export type ActionType =
   | 'create_part'          // Create a new part
@@ -506,20 +504,20 @@ export type ActionType =
   | 'set_variable'         // Set a variable value
   | 'change_variable'      // Change a variable value (with math)
   | 'send_to_universe'    // Send player to another universe
-  // ─── v1.5: model-tab + body-mover actions (block editor) ───
+  // v1.5: model-tab + body-mover actions (block editor)
   | 'negate_part'         // Model tab: turn the part into a cutout
   | 'de_negate_part'      // Model tab: restore a negated part
   | 'separate_part'       // Model tab: split the part into 2 halves
   | 'add_body_mover'      // Attach a body mover (force/velocity/gyro/...)
   | 'remove_body_mover'   // Remove body movers from the part
   | 'set_health'          // Set the player's health to a value
-  // ─── v7: control flow, properties, life ───
+  // v7: control flow, properties, life
   | 'if_condition'        // If / else with a customizable comparison
   | 'modify_property'     // Change a property (anchored, can collide, ...)
   | 'set_player_speed'    // Set the player's walk speed
   | 'set_spawn_point'     // Change where (a) player(s) respawn
   | 'respawn_player'      // Teleport player(s) to spawn at full health
-  // ─── pass 21: camera actions (PLACEHOLDERS - declared, editable and
+  // pass 21: camera actions (PLACEHOLDERS - declared, editable and
   // saveable but NOT wired to behaviour yet; the owner will wire them.
   // They map 1:1 to the worldSettings camera flags + the camera point's
   // position/yaw/pitch, so cutscenes can later be authored in WeildCode.)
@@ -530,7 +528,7 @@ export type ActionType =
   | 'camera_position'              // set the camera point's world x,y,z
   | 'camera_yaw'                   // set the camera's yaw (point of looking, degrees)
   | 'camera_pitch'                 // set the camera's pitch (degrees)
-  // ─── WeLua pass: inventory, physics + world actions ───
+  // WeLua pass: inventory, physics + world actions
   | 'give_item'          // Give the player an inventory item (by name)
   | 'remove_item'        // Remove an inventory item from the player
   | 'drop_item'          // Spawn an inventory item into the world in front of the player
@@ -768,7 +766,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
   {
     type: 'visual_effect',
     label: 'Visual effect (legacy)',
-    description: 'Add a fire, smoke, or light effect (legacy - use the specific actions below)',
+    description: 'Add a fire, smoke, or light effect (legacy, use the specific actions below)',
     icon: 'Sparkles',
     params: [
       { key: 'effectType', label: 'Effect', type: 'select', default: 'Fire', options: [
@@ -1078,7 +1076,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
       ]},
     ],
   },
-  // ─── v1.5: model-tab actions (the Model tab's safe per-part ops) ───
+  // v1.5: model-tab actions (the Model tab's safe per-part ops)
   {
     type: 'negate_part',
     label: 'Negate',
@@ -1100,7 +1098,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
     icon: 'Split',
     params: [],
   },
-  // ─── v1.5: body movers (the properties tab's movers, as actions) ───
+  // v1.5: body movers (the properties tab's movers, as actions)
   {
     type: 'add_body_mover',
     label: 'Add body mover',
@@ -1139,7 +1137,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
       { key: 'health', label: 'Health', type: 'number', default: 100 },
     ],
   },
-  // ─── v7: control flow, properties, life ───
+  // v7: control flow, properties, life
   {
     type: 'if_condition',
     label: 'If / Else',
@@ -1194,7 +1192,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
   {
     type: 'set_player_speed',
     label: 'Set player speed',
-    description: 'Change how fast the player walks (default 10.8) - make runners, snails, speed boosts',
+    description: 'Change how fast the player walks (default 10.8) to make runners, snails or speed boosts',
     icon: 'Gauge',
     params: [
       PLAYER_TARGET_PARAM,
@@ -1239,7 +1237,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
       PLAYER_TARGET_NAME_PARAM,
     ],
   },
-  // ─── pass 21: CAMERA actions (PLACEHOLDERS) ───
+  // pass 21: CAMERA actions (PLACEHOLDERS)
   // The owner asked for these to EXIST in WeildCode but stay unwired ("I'll
   // do that myself"): they are fully authored here (params, defaults,
   // labels), serialize with the rule, and the engine's case for each only
@@ -1309,8 +1307,8 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
       { key: 'pitch', label: 'Pitch (degrees)', type: 'number', default: 15 },
     ],
   },
-  // ─── WeLua pass: inventory-item + key triggers ───
-  // ─── WeLua pass: inventory + world actions ───
+  // WeLua pass: inventory-item + key triggers
+  // WeLua pass: inventory + world actions
   {
     type: 'give_item',
     label: 'Give item',
@@ -1389,7 +1387,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
   {
     type: 'apply_impulse',
     label: 'Launch part (impulse)',
-    description: 'Apply an instant impulse to this part - launch it flying',
+    description: 'Apply an instant impulse to this part to launch it flying',
     icon: 'Rocket',
     params: [
       { key: 'force', label: 'Impulse (x,y,z)', type: 'vector3', default: { x: 0, y: 50, z: 0 } },
@@ -1406,7 +1404,7 @@ export const ACTION_DEFINITIONS: ActionDefinition[] = [
   },
 ];
 
-// ─── Rule (Trigger + Actions) ───
+// Rule (Trigger + Actions)
 
 export interface WeildCodeAction {
   id: string;
@@ -1431,7 +1429,7 @@ export interface WeildCodeRule {
   enabled: boolean;
 }
 
-// ─── Helper to create a blank rule ───
+// Helper to create a blank rule
 
 export function createBlankRule(mode: 'simple' | 'advanced'): WeildCodeRule {
   return {
@@ -1462,7 +1460,7 @@ export function createBlankAction(type: ActionType): WeildCodeAction {
   };
 }
 
-// ─── WeildCode Advanced Syntax Parser (v2, WEBUILD MERGE) ───
+// WeildCode Advanced Syntax Parser (v2, WEBUILD MERGE)
 // Converts between simple mode (structured) and advanced mode (text).
 // v2: this is now the AUTHORING format for the WeLua text editor, so the
 // round-trip is lossless: operand params, nested children (repeat /
@@ -1695,7 +1693,7 @@ function parseActionLine(lines: string[], start: number): { action: WeildCodeAct
   return { action, next: start + 1 };
 }
 
-// ─── WeLua multi-rule text helpers (WEBUILD MERGE) ───
+// WeLua multi-rule text helpers (WEBUILD MERGE)
 // The WeLua text round-trip for WHOLE rule lists: serialize every rule to
 // a trigger block, split a script back into blocks (brace-depth aware,
 // blank lines / comments between rules are fine) and parse with

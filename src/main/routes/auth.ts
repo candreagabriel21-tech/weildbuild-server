@@ -1,7 +1,5 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /auth routes (faithful port of the Next.js
 // auth API route; now returns JWT tickets as the session token)
-// ═══════════════════════════════════════════════════════════
 import { Router } from "express";
 import { z } from "zod";
 import {
@@ -56,7 +54,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
   if ("error" in parsed) return;
   const body = parsed.data;
 
-  // ───── REGISTER ─────
+  // REGISTER
   if (body.action === "register") {
     const rl = await requireRateLimit("register", clientIp(req));
     if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
@@ -89,7 +87,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
     return res.json({ success: true, user: stripSensitiveFields(user), sessionToken: token });
   }
 
-  // ───── LOGIN ─────
+  // LOGIN
   if (body.action === "login") {
     const { username, password: pwd } = body;
     // Keyed by IP + account, so a stranger's wrong guesses can't lock you out.
@@ -134,7 +132,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
     return res.json({ success: true, user: stripSensitiveFields(user), sessionToken: token });
   }
 
-  // ───── GUEST (v1.9.2) ─────
+  // GUEST (v1.9.2)
   if (body.action === "guest") {
     const rl = await requireRateLimit("guest", clientIp(req));
     if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
@@ -147,7 +145,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
     return res.json({ success: true, user: stripSensitiveFields(user), sessionToken: token });
   }
 
-  // ───── CHANGE PASSWORD ─────
+  // CHANGE PASSWORD
   if (body.action === "changePassword") {
     const { username: targetUser, oldPassword, newPassword, endOtherSessions } = body;
 
@@ -185,7 +183,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
     return res.json({ success: true, sessionToken: newToken, activeSessions: activeSessionCount });
   }
 
-  // ───── LOGOUT ─────
+  // LOGOUT
   if (body.action === "logout") {
     const token = extractToken(req);
     // v1.9.2 GUEST PURGE: signing out of a guest session deletes the

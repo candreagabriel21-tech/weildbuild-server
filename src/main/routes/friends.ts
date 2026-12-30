@@ -1,17 +1,15 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /friends routes (faithful port of the Next.js
 // friends API route). ALL friend actions REQUIRE authentication;
 // the server determines identity from the session, NEVER from the
 // request body alone.
-// ═══════════════════════════════════════════════════════════
 import { Router, Request } from "express";
 import { z } from "zod";
 import {
-  getUser, saveUser, searchUsers, stripSensitiveFields, sanitizeString, isGuestUser,
+  getUser, saveUser, searchUsers, stripSensitiveFields, isGuestUser,
 } from "../../db/users";
 import {
   sendFriendRequest, acceptFriendRequest, declineFriendRequest,
-  removeFriend, cancelFriendRequest, saveDMMessage, getDMMessages, createNotification,
+  removeFriend, cancelFriendRequest, createNotification,
 } from "../../db/data";
 import { requireRateLimit } from "../../db/ratelimits";
 import { safeHandler, validateBody, clientIp } from "../../shared/http";
@@ -33,12 +31,6 @@ const friendActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("remove"), username: z.string().min(1), friend: z.string().min(1) }),
   z.object({ action: z.literal("block"), username: z.string().min(1), target: z.string().min(1) }),
   z.object({ action: z.literal("unblock"), username: z.string().min(1), target: z.string().min(1) }),
-  z.object({
-    action: z.literal("send_message"),
-    from: z.string().min(1),
-    to: z.string().min(1),
-    content: z.string().min(1).max(1000),
-  }),
   // (user request) multiplayer game invite. Persisted as a notification
   // for the recipient (inbox) + pushed realtime by the sender's client.
   z.object({
@@ -65,22 +57,6 @@ friendsRouter.get("/", safeHandler(async (req, res) => {
   const username = qp(req, "username");
   const searchQuery = qp(req, "search");
   const action = qp(req, "action");
-  const user1 = qp(req, "user1");
-  const user2 = qp(req, "user2");
-
-  // Get DM messages, REQUIRES authentication
-  if (action === "get_messages" && user1 && user2) {
-    const sessionUser = await requireAuth(req, res);
-    if (!sessionUser) return;
-
-    // Only allow reading your own messages
-    if (sessionUser !== user1 && sessionUser !== user2) {
-      return res.status(403).json({ error: "Not authorized." });
-    }
-
-    const messages = await getDMMessages(user1, user2);
-    return res.json(messages);
-  }
 
   // Search users, public
   if (searchQuery) {
@@ -124,11 +100,11 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
   if (!sessionUser) return;
 
   // v1.9.2 GUEST GUARD: covers every friend action (request/cancel/accept/
-  // decline/remove/block/unblock) AND sending DMs. Guests can still SEARCH
-  // players and open their profiles (that's the GET side + /users), they
-  // just can't connect with anyone.
+  // decline/remove/block/unblock). Guests can still SEARCH players and
+  // open their profiles (that's the GET side + /users), they just can't
+  // connect with anyone.
   if (await isGuestUser(sessionUser)) {
-    return res.status(403).json({ error: "Guests can't add friends or send messages. Create a free account to unlock this!" });
+    return res.status(403).json({ error: "Guests can't add friends. Create a free account to unlock this!" });
   }
 
   // Validate with Zod
@@ -152,7 +128,10 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
 
       const result = await sendFriendRequest(body.from, body.to);
       if (result.error) return res.status(400).json(result);
-      return res.json({ success: true });
+      // A mutual request is accepted on the spot; the client needs to know
+      // (it used to learn only "success" and then announced a request that
+      // no longer exists).
+      return res.json({ success: true, ...(result.autoAccepted ? { autoAccepted: true } : {}) });
     }
 
     case "cancel": {
@@ -230,31 +209,6 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
       user.blocked_users = (user.blocked_users || []).filter((f: string) => f !== body.target);
       await saveUser(body.username, user);
       return res.json({ success: true, user: stripSensitiveFields(user) });
-    }
-
-    case "send_message": {
-      if (body.from !== sessionUser) {
-        return res.status(403).json({ error: "You can only send messages as yourself." });
-      }
-      // v1.9.2: a guest can never RECEIVE either - nobody can text an
-      // account that can't see messages.
-      if (await isGuestUser(body.to)) {
-        return res.status(403).json({ error: "That player is a guest and can't receive messages." });
-      }
-      // Rate limit messages
-      const rl = await requireRateLimit("send_message", sessionUser);
-      if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
-
-      // Safety: only friends can message each other (blocking ends a friendship).
-      const recipient = await getUser(body.to);
-      const me = await getUser(body.from);
-      if (!recipient || !(recipient.friends || []).includes(body.from) || (me?.blocked_users || []).includes(body.to)) {
-        return res.status(403).json({ error: "You can only message your friends." });
-      }
-
-      const sanitizedContent = sanitizeString(body.content, 1000);
-      const message = await saveDMMessage(body.from, body.to, sanitizedContent);
-      return res.json({ success: true, message });
     }
 
     case "game_invite": {

@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Shared, platform constants
-// ═══════════════════════════════════════════════════════════
 
 /** Max devices logged into the same account at once (oldest evicted). */
 export const MAX_SESSIONS_PER_USER = 5;
@@ -26,7 +24,6 @@ export const RATE_LIMITS: Record<string, { maxAttempts: number; windowMs: number
   login_account: { maxAttempts: 50, windowMs: 15 * 60 * 1000 }, // per account, all IPs
   guest: { maxAttempts: 60, windowMs: 60 * 60 * 1000 }, // schools share one IP
   buy_item: { maxAttempts: 100, windowMs: 60 * 1000 },
-  send_message: { maxAttempts: 60, windowMs: 60 * 1000 },
   create_game: { maxAttempts: 30, windowMs: 60 * 1000 },
   update_user: { maxAttempts: 300, windowMs: 60 * 1000 },
   general_api: { maxAttempts: 600, windowMs: 60 * 1000 },

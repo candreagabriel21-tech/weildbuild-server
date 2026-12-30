@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // StudioProjectState - Serializable snapshot of the full studio state
-// ═══════════════════════════════════════════════════════════════════
 //
 // This is the SINGLE source of truth for what gets serialized when a
 // user publishes a game (or hits Test Play). It captures EVERYTHING
@@ -37,7 +35,7 @@ import type {
   TreeInstance as TreeInstanceV2,
 } from './terrain-v2';
 
-// ─── Serializable Studio State ───
+// Serializable Studio State
 
 export interface StudioProjectState {
   // Core scene
@@ -88,14 +86,14 @@ export interface StudioProjectState {
   gameMode?: 'build-to-survive' | 'tower-sword-fight' | null;
 }
 
-// ─── Deep-clone helper (avoids sharing references between store & snapshot) ───
+// Deep-clone helper (avoids sharing references between store & snapshot)
 
 function deepClone<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
   return JSON.parse(JSON.stringify(value));
 }
 
-// ─── pass 27.2: TerrainHeightmap needs typed serialization ───
+// pass 27.2: TerrainHeightmap needs typed serialization
 // A JSON round-trip DESTROYS a TerrainHeightmap: `heights: Float32Array`
 // becomes a plain index-keyed object and `paintColors: Map` becomes {}.
 // Paint colors were lost outright, and the first terrain brush after a
@@ -149,7 +147,7 @@ export function reviveTerrainHeightmap(
   return { ...hm, heights, paintColors };
 }
 
-// ─── Snapshot: capture the full studio state from the live store ───
+// Snapshot: capture the full studio state from the live store
 
 export function snapshotStudioState(): StudioProjectState {
   const s = useStudioStore.getState();
@@ -181,7 +179,7 @@ export function snapshotStudioState(): StudioProjectState {
   };
 }
 
-// ─── Restore: load a serialized studio state back into the live store ───
+// Restore: load a serialized studio state back into the live store
 
 export function restoreStudioState(state: StudioProjectState): void {
   const newObjects = new Map<string, StudioObject>();
@@ -344,7 +342,7 @@ export function restoreStudioState(state: StudioProjectState): void {
   // the editor. The character spawns at the Spawn part / world setting.
 }
 
-// ─── Find spawn position from the LIVE store (lightweight - no snapshot) ───
+// Find spawn position from the LIVE store (lightweight - no snapshot)
 
 /**
  * v1.3 (CharacterRoot removed): spawn precedence is now Spawn part >
@@ -365,7 +363,7 @@ export function findStudioSpawn(
   return { ...worldSettings.spawnPointPosition };
 }
 
-// ─── Find spawn position from studio objects ───
+// Find spawn position from studio objects
 
 export function findSpawnPosition(state: StudioProjectState): { x: number; y: number; z: number } {
   // v1.3 (CharacterRoot removed): the Spawn part wins; the fallback is the
@@ -386,7 +384,7 @@ export function findSpawnPosition(state: StudioProjectState): { x: number; y: nu
   return { x: 0, y: 3, z: 0 };
 }
 
-// ─── Validate: ensure a studio state is well-formed enough to play ───
+// Validate: ensure a studio state is well-formed enough to play
 
 export function isValidStudioState(state: any): state is StudioProjectState {
   if (!state || typeof state !== 'object') return false;

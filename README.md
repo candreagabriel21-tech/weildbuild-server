@@ -1,131 +1,164 @@
 # WeildBuild Server
 
-> **v1.3.2, local dev always welcome (CORS).** Any `localhost` /
-> `127.0.0.1` origin (any port) and the Tauri desktop origins are now
-> ALWAYS allowed, no matter what `ALLOWED_ORIGINS` says. This fixes
-> WB Admin CTRL run in browser mode (`npm run dev`, port 5173) getting
-> "Failed to fetch" against the live server. Production origins still
-> come from `ALLOWED_ORIGINS`.
+> **Version 1.2.3: fast logins, compressed worlds, self-updating bridge.**
 >
-> **v1.3.1, no more Render Shell needed (it went paid-only).** Render
-> removed Shell access from free plans, so the old "run `npm run migrate`
-> in the Shell" step is gone. The Main Server now sets up the database
-> **by itself, automatically, every time it boots**: it syncs the schema
-> (`prisma db push`, a no-op when already in sync) and, if the database
-> is completely empty (brand-new Neon project), also runs the seed
-> (default admin account + 34 shop items). Deploy and you're done.
+> The database lives on your laptop and Render relays every query to
+> it. That relay used to make each database call a round trip
+> (100-500 ms each on a home connection) and the login flow needed
+> ten of them in a row. This version changes three things:
 >
-> **v1.3.0, admin settings + WB Admin CTRL.** The version gate (client
-> min/latest + **per-platform download links**) is now stored in the database
-> and editable at runtime via the new admin API (`GET/PUT /api/admin/settings`)
->, no redeploys needed to change them. New `GET /api/admin/overview`
-> returns the whole platform state in one call (counts, hosts, live
-> instances **with player usernames**, uptime, recent DMs). Game hosts now
-> report player names + uptime in heartbeats.
+> 1. **Fast store on Render** (`src/bridge/fast-store.ts`). The hot
+>    tables (users, sessions, rate limits, games + worlds,
+>    notifications, items, settings) are kept in Render's memory. A
+>    write is applied in memory and fsync'ed to Render's local disk,
+>    the user gets the answer at once, and the write is then copied
+>    to the laptop inside ONE Postgres transaction, read back and
+>    compared field by field before the journal entry is dropped.
+>    Reads never wait for the laptop; a query the fast store cannot
+>    answer exactly first waits for the journal to drain, then runs
+>    on the laptop, so the laptop never answers from stale data.
+>    Measured: **login 10 to 0 laptop round trips, register 8 to 0,
+>    page load 8 to 0** (the only remaining laptop jobs are the
+>    background flushes). Set `WB_FASTSTORE=0` to switch it off.
+> 2. **Compression.** Game worlds are stored as `WBGZ1` + sha256 +
+>    gzip instead of plain JSON (a 2.26 MB world becomes 63 KB,
+>    **35x smaller**, checksum verified on every read). API responses
+>    and the transport between Render and the laptop are gzipped (the
+>    same world downloads as 91 KB). Old plain-JSON and old encrypted
+>    worlds keep working and are converted one game at a time at boot,
+>    each copy verified before the previous one is removed.
+>    `UNPACK-WORLDS` in `db.bat` converts them back if you ever need to
+>    run an older server version.
+> 3. **Bridge auto-update** (`bridge-updater.mjs`). The laptop bridge
+>    checks this repository at start-up and every 6 hours, adds
+>    missing files, replaces changed ones and removes files it
+>    installed that are gone from the repo (keeping a backup). Every
+>    download is checked against the sha256 in
+>    `bridge-manifest.json` BEFORE anything is touched, and
+>    `.env`, the database, uploaded files, logs and `node_modules`
+>    are never modified.
 >
-> **v1.2.0, build fix for Render.** v1.1 failed to build with `TS7016`:
-> Render builds run with `NODE_ENV=production`, and npm **skips
-> devDependencies** in that mode, so `@types/express` (and `tsx`) never got
-> installed. Fix: all build-time tools (`prisma`, `typescript`, `tsx`,
-> `@types/*`) now live in `dependencies`, so the build works no matter what
-> `NODE_ENV` is.
+> The laptop bridge also starts faster (no 5-60 s `prisma db push`
+> when the schema has not changed), stops cleanly (`stop.bat`), and
+> recovers from an unclean stop without a restart loop.
 
-The platform backend for **WeildBuild**, a 3D game creation platform (think Roblox Studio). This repo replaces the old Next.js API routes + Supabase setup with a proper multi-service architecture deployed on free tiers.
+The platform backend for **WeildBuild**, a 3D game creation platform (think Roblox Studio): a REST API, a realtime server and game hosts, deployed on Render's free tier, with the database and file storage on your own laptop behind a pull bridge.
 
 ```
 weildbuild-server/
-├── src/
-│   ├── main/        ← MAIN SERVER (REST API, the brain)
-│   │   ├── index.ts         Express app: mounts all routers + /version gate
-│   │   ├── middleware.ts    JWT ticket auth (requireAuth / requireAdmin)
-│   │   └── routes/          auth, users, friends, games, items,
-│   │                        notifications, admin, storage, reports,
-│   │                        instances (+ internal host registry)
-│   ├── realtime/    ← REALTIME SERVER (Socket.IO)
-│   │   └── index.ts         presence, friend requests, DM push, lobby
-│   ├── gamehost/    ← GAME HOST (runs the mini servers)
-│   │   ├── index.ts         registers with main, heartbeats, Socket.IO rooms
-│   │   └── instances.ts     instance manager: create/fill/dispose rooms
-│   ├── db/          ← Prisma data layer (users, games, items, sessions,
-│   │                  rate limits, hosts, instances, reports…)
-│   ├── b2/          ← Backblaze B2 storage (4 buckets)
-│   └── shared/      ← config, JWT, constants, HTTP helpers
-├── prisma/          ← schema + seed (34 shop items, admin account)
-├── tests/           ← password-compat test (must pass before deploy)
-├── scripts/         ← E2E suite + embedded-Postgres test helper
-├── render.yaml      ← Render blueprint (see the header comment!)
-└── DEPLOY.md        ← 🚀 START HERE, click-by-click deployment guide
+  src/
+    main/              MAIN SERVER (REST API, the brain); the only service
+                       that talks to the database
+    realtime/          REALTIME SERVER (Socket.IO): presence, friend pushes
+    gamehost/          GAME HOST: runs the mini servers (rooms)
+    db/                Prisma data layer
+    bridge/            render-bridge.ts  the Render end of the relay
+                       fast-store.ts    the journaled in-memory copy
+                       transport.ts     shared JSON transport
+    shared/            config, JWT, constants, world-store.ts (WBGZ1)
+    b2/                storage shim (files go to the laptop)
+    engine/            game engine bundle used by the game host
+  prisma/              schema.prisma (the laptop runs `prisma db push`)
+  laptop-bridge.mjs    the laptop worker (Postgres + files + poll loop)
+  bridge-updater.mjs  keeps the laptop in sync with this repo
+  bridge-manifest.json  file list + sha256 for the updater
+                       (rebuild: npm run build:bridge-manifest)
+  install.bat / start.bat / stop.bat / db.bat / update-bridge.bat
+  scripts/             local stack, stack control, manifest builder, tests
+  tests/               password compat, world format, netcode tests
+  smoke-test.mjs       34 end-to-end checks against a running stack
+  render.yaml          Render blueprint (see the header comment!)
+  DEPLOY.md            click-by-click deployment guide
 ```
 
 ## The three services
 
 | Service | Port | Purpose |
 |---|---|---|
-| **Main Server** | 8000 | Accounts (scrypt + JWT tickets), profiles, friends & DMs, games CRUD, item shop with race-safe purchases, notifications, version gate, storage proxy, **instance placement** |
-| **Realtime** | 3003 | Socket.IO: presence (`user:online`), friend request/accept push, `dm:new` push, lobby relay |
-| **Game Host** | 3004 | The Roblox-style part: runs N **mini-server instances** per host. Each instance = one room of ≤10 players, own physics/events, **deleted 20 s after hitting 0 players** |
+| **Main Server** | 8000 | Accounts (scrypt + JWT tickets), profiles, friends, games CRUD, items, notifications, version gate, storage proxy, instance placement. Talks to the database through the bridge proxy (`prisma.*` calls go to the laptop). |
+| **Realtime** | 3003 | Socket.IO: presence, friend request/accept push, invite push, lobby relay |
+| **Game Host** | 3004 | Runs N mini-server instances per host (one room of <= 10 players each, disposed 20 s after the last player leaves). |
 
-> **Keep-alive:** Render free tier sleeps after 15 min idle. A free **UptimeRobot** monitor pings each `/health` every 5 minutes, 2-minute setup, no extra service or Render account (DEPLOY.md §6).
+> **Keep-alive:** the laptop's long-poll keeps Render awake while the laptop is on. A free UptimeRobot monitor on `/health` covers the realtime and game host services (DEPLOY.md section 4).
 
-### How multiplayer placement works
+### How the database path works
 
 ```
-player joins game ──► POST /api/instances/join (main)
-                          │ 1. existing instance of this game with room left?
-                          │    → join it (fullest first)
-                          │ 2. else create instance on best host:
-                          │    priority 1 (Server 1) → priority 2 (Server 2)
-                          ▼
-                    { instanceId, socketUrl, token }
-                          │
-player ◄──────────────────┘ connects Socket.IO straight to that host
-                             with the same JWT ticket, host verifies locally
+client --HTTPS--> Render main --> prisma proxy
+                     |
+                     | fast store can answer?  yes: memory (0 round trips)
+                     |                         no:  wait for the journal, then ask the laptop
+                     v
+                  journal on Render's disk (fsync) --> flush: db.tx (one transaction)
+                                                        --> read-back + field/sha256 verify
+                                                            --> journal entry removed
+                     ^
+                     |
+     laptop polls /__bridge/poll (outbound HTTPS, gzipped) and runs the jobs
+                     |
+                     v
+       embedded Postgres (pgdata/) + files (wb-storage/) on the laptop
 ```
 
-Hosts **register** with main on boot and **heartbeat** every 15 s (instances + player counts). Hosts that stop heartbeating for 60 s are marked offline and instances closed, crash-safe. Instances at 0 players are disposed after `EMPTY_GRACE_MS` (default 20 s).
+Safety rules: writes are only acknowledged while the laptop is connected (offline = the same error as before, nothing is "saved" only on Render); if Render's disk is full or read-only the fast store switches itself off and every call takes the old direct path; a query that could see stale rows waits for the journal first. `/health` and `/__bridge/status` report `fastStore.pending` (writes acknowledged but not yet verified on the laptop, normally 0 within a second).
 
 ## Local development
 
 ```bash
 npm install
-cp .env.example .env          # fill in DATABASE_URL + AUTH_SECRET at minimum
-npm run setup                 # prisma db push + seed
-npm run build                 # prisma generate + tsc
-npm run start:main            # :8000  (or dev:main for watch mode)
-npm run start:realtime        # :3003
-npm run start:gamehost        # :3004
+npm run local        # builds, starts main + the laptop bridge (embedded
+                     # Postgres in .local-test/) + realtime + game host
+node smoke-test.mjs  # 34 end-to-end checks (in another terminal)
 ```
 
-**Full E2E test** (boots an embedded Postgres, all three services, runs 28 checks, auth, shop, friends, DMs, publish, placement, heartbeats):
+Other checks that need no running stack:
 
 ```bash
-node scripts/test-db.js &     # embedded Postgres on :5433
-bash scripts/test-e2e.sh
+npm run test:compat        # password hashing compatibility
+npm run test:world-store   # compressed world format (pack, unpack, damage)
+npm run test:updater       # bridge auto-update logic against a fake repo
+npm run build:bridge-manifest   # after changing files that live on the laptop
 ```
 
-**Password compatibility test** (verifies old accounts still log in):
+Everything GitHub runs on every push, in one go (the unit suites, then the
+smoke test and the bridge test, each on its own fresh stack):
 
 ```bash
-npm run test:compat
+npm run ci
 ```
+
+With the stack running: `node scripts/bridge-e2e-test.mjs` measures the laptop round trips per request and checks the journal, compression, migration and restart recovery against the real database.
 
 ## Deploying
 
-Read **[DEPLOY.md](./DEPLOY.md)**, the full guide (Neon, Render's 4-account trick, B2 buckets, secrets, UptimeRobot keep-alive, smoke tests). Short version: every service = one Render web service from this repo, one per Render account, all kept awake 24/7 by a free UptimeRobot monitor.
+Read **[DEPLOY.md](./DEPLOY.md)**. Short version: every service is one Render web service from this repo; the laptop runs `install.bat` once and keeps the bridge running.
+
+Optional environment variables (all have safe defaults):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WB_FASTSTORE` | `1` | `0` disables the fast store (every call goes straight to the laptop) |
+| `WB_FASTSTORE_DIR` | `<temp>/wb-faststore` | where the journal lives on Render (ephemeral disk) |
+| `WB_FASTSTORE_VIEW_MB` | `96` | memory budget for the cached rows |
+| `WB_SKIP_WORLD_MIGRATION` | unset | `1` postpones converting old plain worlds to compressed storage |
+| `BRIDGE_UPDATE_CHECK` | `1` | laptop: `0` disables the auto-updater |
+| `BRIDGE_UPDATE_REPO` / `BRIDGE_UPDATE_REF` | this repo / `main` | where the updater looks |
+| `BRIDGE_UPDATE_INTERVAL_HOURS` | `6` | `0` = only at start-up |
+| `BRIDGE_UPDATE_APPLY` | `1` | `0` = report available updates without installing them |
 
 ## API surface (v1)
 
-All routes are mounted under `/api/*`, **the exact same paths the old Next.js app used**, so the desktop client only changed its base URL. Tickets go in the `X-Session-Token` header (or `?session_token=` for downloads).
+All routes are mounted under `/api/*`. Tickets go in the `X-Session-Token` header. JSON responses are gzipped for clients that accept it; request bodies may be sent with `Content-Encoding: gzip`.
 
-- `POST /api/auth`, `action: register | login | logout | session`
+- `POST /api/auth`, `action: register | login | guest | changePassword | logout`
+- `GET /api/bootstrap`, version gate + user + games + items + notifications in one call
 - `GET/PUT /api/users`, search, profiles, self-update
-- `GET/POST /api/friends`, requests, accept/decline, block, DMs (`send_message`, `get_messages`)
-- `GET/POST/PUT /api/games`, publish, update, list (games ARE the game files: JSONB worlds)
-- `GET/POST /api/items`, catalog + race-safe purchase (`buyItemId` transaction)
+- `GET/POST /api/friends`, requests, accept/decline, block
+- `GET/POST/PUT/DELETE /api/games`, publish, update, list (the world is `studioState`)
+- `GET/POST /api/items`, catalog + race-safe purchase
 - `GET/POST /api/notifications`
-- `POST /api/reports`, bug reports → B2 reports bucket
-- `GET /api/storage/download`, authenticated B2 asset proxy
-- `GET/POST /api/admin/backup|cleanup`, top_admin only
-- `GET /version`, client version gate
+- `POST /api/reports`
+- `GET /api/storage/download`, asset proxy
 - `GET /api/instances` + `POST /api/instances/join`, live servers + placement
-- `POST /internal/hosts/register|heartbeat`, server-to-server (token-gated)
+- `GET /version`, `GET /health`
+- `/__bridge/poll|result|status|view/reset`, the laptop relay (token protected except `status`)

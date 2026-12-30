@@ -1,8 +1,6 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /reports routes (bug + moderation reports)
-// ═══════════════════════════════════════════════════════════
 // Metadata lives in Postgres (Report table); attachments go to
-// the B2 "reports" bucket. Foundation for the future in-app
+// the laptop's "reports" storage folder. Foundation for the future in-app
 // report button.
 
 import { Router } from "express";

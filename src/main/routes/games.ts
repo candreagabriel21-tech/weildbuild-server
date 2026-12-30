@@ -1,9 +1,7 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /games routes (faithful port of the Next.js
 // games API route). Creating/updating games REQUIRES auth; the
 // creator is ALWAYS determined from the session, never from the
 // request body.
-// ═══════════════════════════════════════════════════════════
 import { Router, Request } from "express";
 import { z } from "zod";
 import {

@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild safe math expression evaluator (v1.11 security patch)
-// ═══════════════════════════════════════════════════════════
 // Replaces `new Function('"use strict"; return (...)')` in
 // weildcode-engine.ts. The Function constructor is NOT a sandbox
 // (it can reach Math, parseInt, regex dos, infinite loops, and

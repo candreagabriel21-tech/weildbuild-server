@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild DB, game host registry + instance placement
-// ═══════════════════════════════════════════════════════════
 // Classic-style orchestration:
 //   • Each game can have multiple running instances ("mini servers").
 //   • An instance fills up to maxPlayers (default 10), then new
@@ -13,7 +11,7 @@ import { randomBytes } from "crypto";
 import { prisma } from "./client";
 import { HOST_STALE_MS, DEFAULT_MAX_PLAYERS_PER_INSTANCE } from "../shared/constants";
 
-// ─────────────────── Host registry (heartbeat-driven) ───────────────────
+// Host registry (heartbeat-driven)
 
 export interface HeartbeatInstance {
   id: string;
@@ -111,7 +109,7 @@ export async function sweepStale() {
   }
 }
 
-// ─────────────────── Placement (join a game) ───────────────────
+// Placement (join a game)
 
 export interface PlacementResult {
   instanceId: string;

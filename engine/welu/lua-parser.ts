@@ -1,13 +1,11 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeLua - Stage 2: the parser (Lua 5.4-flavoured recursive descent)
-// ═══════════════════════════════════════════════════════════════════
 // Produces a plain AST. The interpreter walks this tree with generator
 // functions so any native builtin can suspend the whole script (that is
 // how welu.wait works without threads or async/await in user code).
 
 import { Token, TokenType, tokenize, LuaSyntaxError } from './lua-lexer';
 
-// ─── AST node types ───
+// AST node types
 
 export type Expr =
   | { kind: 'Nil'; line: number }
@@ -59,7 +57,7 @@ export interface Chunk {
   body: Stat[];
 }
 
-// ─── Parser ───
+// Parser
 
 const BLOCK_ENDERS = new Set(['end', 'else', 'elseif', 'until']);
 
@@ -88,7 +86,7 @@ export class Parser {
     this.tokens = tokenize(source);
   }
 
-  // ── token helpers ──
+  // token helpers
 
   private peek(offset = 0): Token {
     return this.tokens[Math.min(this.pos + offset, this.tokens.length - 1)];
@@ -130,7 +128,7 @@ export class Parser {
     throw new LuaSyntaxError(`${message} near '${t.type === 'eof' ? '<eof>' : t.value}'`, t.line);
   }
 
-  // ── entry point ──
+  // entry point
 
   parseChunk(): Chunk {
     const body = this.parseBlock();
@@ -335,7 +333,7 @@ export class Parser {
     return list;
   }
 
-  // ── expressions ──
+  // expressions
 
   private parseExpr(): Expr {
     return this.parseSubExpr(0);

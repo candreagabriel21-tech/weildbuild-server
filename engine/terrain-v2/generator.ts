@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // Terrain Heightmap Generator (Minecraft-style, seed-driven)
-// ═══════════════════════════════════════════════════════════════════
 
 import { PerlinNoise } from './noise';
 

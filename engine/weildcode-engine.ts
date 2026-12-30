@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildCode Runtime Engine - Executes rules during Play/Test mode
-// ═══════════════════════════════════════════════════════════════════
 //
 // This engine runs ONLY when playState.isPlaying or simulationState.isSimulating
 // is true. It processes triggers and executes actions on the store.
@@ -25,7 +23,7 @@ import { playerInventory } from './player-inventory';
 // platform-patches/safe-math.ts for the full grammar and test cases.
 import { safeEvalMath } from '../platform-patches/safe-math';
 
-// ─── Engine State ───
+// Engine State
 
 interface TimerState {
   ruleId: string;
@@ -61,7 +59,7 @@ interface PendingWait {
   actions: WeildCodeAction[];
 }
 
-// ─── v6.2.1: per-player rule effects (multiplayer) ───
+// v6.2.1: per-player rule effects (multiplayer)
 // The engine's health/teleport model predates multiplayer: there is ONE
 // shared playState.characterHealth. In SERVER-AUTHORITATIVE mode that means
 // "kill the player who touched the lava" used to kill EVERYONE (the store
@@ -109,14 +107,14 @@ class WeildCodeEngine {
   private animFrameId: number | null = null;
   private isRunning: boolean = false;
 
-  // ─── v6.2.1: per-player effects + acting-player context ───
+  // v6.2.1: per-player effects + acting-player context
   /** Pending player-targeting effects (server mode only). */
   private playerEffects: PlayerEffect[] = [];
   private static MAX_PLAYER_EFFECTS = 256; // bound rule storms
   /** The player whose trigger is currently executing (undefined = global). */
   private currentActor: string | undefined = undefined;
 
-  // ─── v7: acting-player context for interpolation + conditions ───
+  // v7: acting-player context for interpolation + conditions
   /** The local player's name (solo mode has no roster; the play viewports
    * set this when play starts). */
   private localUsername = 'Player';
@@ -130,7 +128,7 @@ class WeildCodeEngine {
    * damages again must not loop forever). */
   private eventDepth = 0;
 
-  // ─── v1.7: performance guards (no lag machines) ───
+  // v1.7: performance guards (no lag machines)
   /** Actions executed during the current frame; reset in update(). */
   private frameActionCount: number = 0;
   private static MAX_ACTIONS_PER_FRAME = 2000;
@@ -177,7 +175,7 @@ class WeildCodeEngine {
   // Track floating name labels (partId -> { text, startTime, duration })
   private nameLabels: Map<string, { text: string; color: string; fontSize: number; startTime: number; duration: number }> = new Map();
 
-  // ─── Fading Effects ───
+  // Fading Effects
   // When a user triggers extinguish / disable_light / clear_smoke, the matching
   // effect is NOT removed instantly. Instead it's added to this map and gradually
   // faded out (opacity → 0, size → 0) over fadeDuration seconds. Once the fade
@@ -186,7 +184,7 @@ class WeildCodeEngine {
   // Key: effectId. Value: { partId, fadeDuration, elapsed, startOpacity, startSize }
   private fadingEffects: Map<string, { partId: string; fadeDuration: number; elapsed: number; startOpacity: number; startSize: number; startBrightness?: number; startRange?: number }> = new Map();
 
-  // ─── Start / Stop ───
+  // Start / Stop
 
   /** v6.2.1: True while the SERVER-AUTHORITATIVE authority runs this engine
    * (the gamehost worker). Player-targeting actions then queue per-player
@@ -242,7 +240,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── v7: acting-player context, target selectors, $(var) text ───
+  // v7: acting-player context, target selectors, $(var) text
 
   /** The play viewports call this when play starts (solo + multiplayer).
    * It powers $(username), IF conditions on player stats and the
@@ -467,7 +465,7 @@ class WeildCodeEngine {
     useStudioStore.getState().clearScreenMessages();
   }
 
-  // ─── Main Update Loop ───
+  // Main Update Loop
 
   private update = () => {
     if (!this.isRunning) return;
@@ -543,7 +541,7 @@ class WeildCodeEngine {
     this.animFrameId = requestAnimationFrame(this.update);
   };
 
-  // ─── Fading Effects Update ───
+  // Fading Effects Update
 
   private updateFadingEffects(dt: number) {
     if (this.fadingEffects.size === 0) return;
@@ -591,7 +589,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Trigger Firing ───
+  // Trigger Firing
 
   fireTrigger(partId: string, triggerType: TriggerType, eventData?: Record<string, any>) {
     const state = useStudioStore.getState();
@@ -711,7 +709,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Timer Management ───
+  // Timer Management
 
   private setupTimer(rule: WeildCodeRule, partId: string) {
     const key = `${partId}_${rule.id}`;
@@ -812,7 +810,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Wait Management ───
+  // Wait Management
 
   private updateWaits(dt: number) {
     for (const [key, wait] of this.pendingWaits.entries()) {
@@ -843,7 +841,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Screen Message Expiry ───
+  // Screen Message Expiry
 
   private updateScreenMessages() {
     const state = useStudioStore.getState();
@@ -856,7 +854,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── v1.5: GAME-level triggers (player join/leave, chat) ───
+  // v1.5: GAME-level triggers (player join/leave, chat)
   // Fired by the gamehost worker in multiplayer and by the local client in
   // singleplayer. Game rules live in store.gameRules and run WITHOUT a part
   // context - only game-sensible actions execute (messages, sounds,
@@ -1196,7 +1194,7 @@ class WeildCodeEngine {
         }
         break;
       }
-      // ─── pass 21: CAMERA placeholders (the owner will wire these) ───
+      // pass 21: CAMERA placeholders (the owner will wire these)
       // Deliberately log-only: the actions exist, serialize and run without
       // erroring, but nothing reads them yet. Wiring = replace the console
       // line with a write (e.g. setWorldSettings({ cameraFollowCharacter })
@@ -1260,7 +1258,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Action Execution ───
+  // Action Execution
 
   private executeActions(partId: string, actions: WeildCodeAction[], ruleId: string, depth = 0) {
     if (depth > 10) return; // Prevent infinite recursion
@@ -1704,7 +1702,7 @@ class WeildCodeEngine {
         useStudioStore.getState().addConsoleMessage('info', `[WeildCode] Sent player to universe: ${universeId}`);
         break;
       }
-      // ─── v1.5: model-tab actions (the safe per-part solid-modeling ops) ───
+      // v1.5: model-tab actions (the safe per-part solid-modeling ops)
       case 'negate_part': {
         if (part.negated) break; // already a cutout
         useStudioStore.getState().updateObject(partId, {
@@ -1771,7 +1769,7 @@ class WeildCodeEngine {
         useStudioStore.getState().addConsoleMessage('success', `[WeildCode] Separated "${part.name}" into 2 parts along ${longest.toUpperCase()}`);
         break;
       }
-      // ─── v1.5: body movers as actions ───
+      // v1.5: body movers as actions
       case 'add_body_mover': {
         const moverType = action.params.moverType || 'BodyForce';
         // v1.7 PERF: cap the movers per part. A touched rule that adds a
@@ -1819,7 +1817,7 @@ class WeildCodeEngine {
         useStudioStore.getState().addConsoleMessage('info', `[WeildCode] Removed all body movers from "${part.name}"`);
         break;
       }
-      // ─── pass 21: CAMERA placeholders (the owner will wire these) ───
+      // pass 21: CAMERA placeholders (the owner will wire these)
       // Same log-only cases as the game-rule switch: the actions run
       // without erroring but do not touch the camera yet.
       case 'camera_follow_character':
@@ -1924,7 +1922,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Specific Action Implementations ───
+  // Specific Action Implementations
 
   private executeCreatePart(sourcePartId: string, action: WeildCodeAction) {
     const state = useStudioStore.getState();
@@ -2103,7 +2101,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Effect Fading ───
+  // Effect Fading
   // Find the first effect of the given type on the part and start fading it out.
   // The fade is handled by updateFadingEffects() on each frame.
   private startEffectFade(partId: string, effectType: 'Fire' | 'Smoke' | 'Light', fadeDuration: number) {
@@ -2129,7 +2127,7 @@ class WeildCodeEngine {
     useStudioStore.getState().addConsoleMessage('info', `[WeildCode] Fading ${effectType} on ${part.name} over ${fadeDuration}s`);
   }
 
-  // ─── Teleport Player To Part ───
+  // Teleport Player To Part
   // Find the named part, compute a position on the chosen face, and set
   // playState.teleportPosition. PlayCharacter picks this up on the next frame.
   private executeTeleportPlayerToPart(sourcePartId: string, action: WeildCodeAction) {
@@ -2176,7 +2174,7 @@ class WeildCodeEngine {
     return this.resolveFacePosition(tp, face, offset);
   }
 
-  // ─── Teleport Player ───
+  // Teleport Player
   // Teleport the player to an xyz position (per-axis relative flags), or -
   // v7 - "relative to a named part" (the position becomes an offset from
   // that part's CURRENT position).
@@ -2188,7 +2186,7 @@ class WeildCodeEngine {
     useStudioStore.getState().addConsoleMessage('info', `[WeildCode] Teleported player to (${newPos.x.toFixed(1)}, ${newPos.y.toFixed(1)}, ${newPos.z.toFixed(1)})`);
   }
 
-  // ─── Modify Player Health ───
+  // Modify Player Health
   // Modify the player's health. When "relative" is true, the value is added to
   // the current health; when false, it replaces it. Clamped to [0, maxHealth].
   private executeModifyPlayerHealth(action: WeildCodeAction) {
@@ -2355,7 +2353,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── v1.6: shared expression evaluator + value resolver ───
+  // v1.6: shared expression evaluator + value resolver
   // Used by change_variable AND set_variable (block-built values).
 
   /** Replace a whole-word token in an expression (regex-safe, no-throw). */
@@ -2466,7 +2464,7 @@ class WeildCodeEngine {
     return String(rawValue);
   }
 
-  // ─── v1.7: block-value param resolution (every rule param) ───
+  // v1.7: block-value param resolution (every rule param)
   // Number and text params compiled from the Code editor can be:
   //   • a plain literal (number | string)               -> used as-is
   //   • { __wb_var: "score" }  a variable reference     -> looked up
@@ -2573,7 +2571,7 @@ class WeildCodeEngine {
     return true;
   }
 
-  // ─── Variable Trigger Polling ───
+  // Variable Trigger Polling
 
   /** v1.7: parts that actually carry polled rules (rebuilt when the world
    * changes). Big worlds without such rules skip the whole scan. */
@@ -2596,14 +2594,14 @@ class WeildCodeEngine {
     return cached;
   }
 
-  // ─── Variable Trigger Polling ───
+  // Variable Trigger Polling
 
   private updateVariableTriggers(dt: number, state: ReturnType<typeof useStudioStore.getState>) {
     const currentVars = state.globalVariables;
     const polled = this.getPolledParts(state);
     if (polled.length === 0) return;
 
-    // ── Global variable change detection (existing) ──
+    // Global variable change detection (existing)
     const changedVars = new Set<string>();
     for (const [name, value] of Object.entries(currentVars)) {
       const prev = this.variableSnapshots.get(name);
@@ -2620,7 +2618,7 @@ class WeildCodeEngine {
       }
     }
 
-    // ── Per-object variable change detection (polled parts only) ──
+    // Per-object variable change detection (polled parts only)
     // Build a map: partId -> set of changed var names
     const changedObjectVars = new Map<string, Set<string>>();
     for (const { part } of polled) {
@@ -2650,7 +2648,7 @@ class WeildCodeEngine {
       }
     }
 
-    // ── Fire when_variable_changes ──
+    // Fire when_variable_changes
     // Global scope
     if (changedVars.size > 0) {
       for (const { part, rules } of polled) {
@@ -2682,7 +2680,7 @@ class WeildCodeEngine {
       });
     }
 
-    // ── Poll when_variable_equals ──
+    // Poll when_variable_equals
     for (const { part, rules } of polled) {
       for (const rule of rules) {
         if (rule.trigger.type !== 'when_variable_equals') continue;
@@ -2708,7 +2706,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Condition Trigger Polling ───
+  // Condition Trigger Polling
 
   private updateConditionTriggers(dt: number, state: ReturnType<typeof useStudioStore.getState>) {
     for (const { part, rules } of this.getPolledParts(state)) {
@@ -2791,7 +2789,7 @@ class WeildCodeEngine {
     }
   }
 
-  // ─── Name Label Management ───
+  // Name Label Management
 
   private updateNameLabels() {
     const now = performance.now();
@@ -2815,9 +2813,9 @@ class WeildCodeEngine {
     return result;
   }
 
-  // ─── Event Handlers (called from Viewport3D + the store) ───
+  // Event Handlers (called from Viewport3D + the store)
 
-  // ─── v7: the new rule machinery (IF conditions, properties, spawns) ───
+  // v7: the new rule machinery (IF conditions, properties, spawns)
 
   /** Solo-path event emitters (thin aliases of the public handlers, so
    * rule code and the play viewports share one guarded path). */
@@ -3110,6 +3108,6 @@ class WeildCodeEngine {
   }
 }
 
-// ─── Singleton Engine Instance ───
+// Singleton Engine Instance
 
 export const weildCodeEngine = new WeildCodeEngine();

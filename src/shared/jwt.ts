@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Shared, JWT session tickets
-// ═══════════════════════════════════════════════════════════
 // Login returns a signed JWT (the "ticket"). Main Server verifies
 // the signature AND the session row (so logout/password-change
 // revoke it). Realtime + Game Hosts verify the signature locally

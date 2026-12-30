@@ -1,9 +1,8 @@
 // Run the whole platform on this computer:  npm run local
 // Uses its OWN test database in .local-test/, never your real one.
 import { spawn, execSync } from "node:child_process";
-import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, extname, join, resolve, sep } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,9 +34,8 @@ const env = {
   DATABASE_URL: "postgresql://postgres:localtest@127.0.0.1:5455/weildbuild_local",
   STORAGE_DIR: join(data, "storage"),
   WB_STATUS_PORT: "7879",
-  // Blank: no cloud storage during tests.
-  B2_KEY_ID: "",
-  B2_APPLICATION_KEY: "",
+  // The bridge's self-updater must never rewrite the checkout under test.
+  BRIDGE_UPDATE_CHECK: "0",
 };
 
 const children = [];
@@ -59,34 +57,6 @@ async function waitFor(test, what, seconds) {
   throw new Error(`${what} did not start in ${seconds} seconds`);
 }
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
-  ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".mp3": "audio/mpeg", ".wav": "audio/wav",
-  ".ogg": "audio/ogg", ".webmanifest": "application/manifest+json", ".txt": "text/plain", ".woff2": "font/woff2" };
-
-/** Serve the built app, pointed at the local servers instead of the live ones. */
-function serveApp(dir) {
-  createServer((req, res) => {
-    let file;
-    try {
-      file = resolve(dir, "." + decodeURIComponent(new URL(req.url, "http://x").pathname));
-    } catch {
-      return res.writeHead(400).end();
-    }
-    if (file !== dir && !file.startsWith(dir + sep)) return res.writeHead(403).end();
-    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
-    if (!existsSync(file)) return res.writeHead(404).end("Not found");
-    const ext = extname(file);
-    let body = readFileSync(file);
-    if (ext === ".js" || ext === ".html") {
-      body = body.toString("utf8")
-        .replaceAll("https://weildbuild-server.onrender.com", MAIN)
-        .replaceAll("https://weildbuild-realtime.onrender.com", REALTIME);
-    }
-    res.writeHead(200, { "Content-Type": TYPES[ext] || "application/octet-stream", "Cache-Control": "no-store" });
-    res.end(body);
-  }).listen(3000, "127.0.0.1");
-}
-
 function stop() {
   for (const c of children) c.kill("SIGINT");
   setTimeout(() => process.exit(0), 3000);
@@ -106,14 +76,10 @@ try {
   start("realtime server", "dist/realtime/index.js", { PORT: "8766" });
   start("game host", "dist/gamehost/index.js", { PORT: "8767" });
 
-  const app = resolve(process.env.WB_APP_DIR || join(root, "..", "weildbuild-app", "desktop", "app"));
-  if (existsSync(join(app, "index.html"))) {
-    serveApp(app);
-    console.log("\n[local] READY. Open http://localhost:3000   (Ctrl+C to stop)\n");
-  } else {
-    console.log(`\n[local] Servers are ready, but the app was not found at ${app}`);
-    console.log("[local] Put the weildbuild-app folder next to this one, or set WB_APP_DIR.\n");
-  }
+  console.log("\n[local] Servers are ready: main :8765, realtime :8766, game host :8767, bridge :7879.");
+  console.log("[local] Run the web app from its own folder:");
+  console.log("        NEXT_PUBLIC_API_URL=http://localhost:8765 NEXT_PUBLIC_REALTIME_URL=http://localhost:8766 npm run dev");
+  console.log("        then open http://localhost:3000   (Ctrl+C here to stop the servers)\n");
 } catch (e) {
   console.error("\n[local] " + e.message);
   stop();

@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, world runtime (v1.3, ROBLOX-STYLE PLAYERS)
-// ═══════════════════════════════════════════════════════════════════
 // Runs INSIDE A WORKER THREAD, one per game instance, on the gamehost.
 //
 // WHAT THE SERVER SIMULATES (the authority):
@@ -66,7 +64,7 @@
 
 import { parentPort } from 'node:worker_threads';
 
-// ─── Browser-API polyfills (BEFORE the platform imports) ───
+// Browser-API polyfills (BEFORE the platform imports)
 // The WeildCode engine drives itself with requestAnimationFrame; in a
 // worker we map that onto a ~30 Hz timer so its timers/waits/fades tick
 // (v6.2.2: was 16ms/60Hz - the engine's per-frame objects.forEach scans
@@ -87,7 +85,7 @@ if (typeof (globalThis as any).requestAnimationFrame !== 'function') {
 interface RuntimePlayer {
   socketId: string;
   username: string;
-  // ─── v6.2.6: REPORTED state (the owning client simulates the character) ───
+  // v6.2.6: REPORTED state (the owning client simulates the character)
   /** Feet position from the last ACCEPTED 0.25 s report (or forced tp). */
   x: number;
   y: number;
@@ -113,7 +111,7 @@ interface RuntimePlayer {
   strikes: number;
   /** Part ids currently touched (when_touched re-arm). */
   touched: Set<string>;
-  // ─── v7: rule-driven per-player state ───
+  // v7: rule-driven per-player state
   /** Walk speed set by set_player_speed rules (studs/s; CHAR_WALK_SPEED
    * until a rule changes it). Relayed to the owner via the snapshot's
    * `spd` field - the owner's local sim is the authority for movement,
@@ -137,7 +135,7 @@ const SNAPSHOT_HZ = 30;
 // the server-side respawn, so the body reappears exactly at the spawn point
 // instead of 0.45s of dead air.
 const DEATH_ANIMATION_SECONDS = 1.35;
-// ─── v6.2.6: Roblox-style report cadence + light checks ───
+// v6.2.6: Roblox-style report cadence + light checks
 /** v7 (user request: "the client sends its data every 0.025 seconds"): the
  * client's report rate (documentation only - the server applies reports
  * as they arrive). Clients now report on movement (capped at 40 Hz = one
@@ -159,7 +157,7 @@ const PLAYER_LIGHT_CHECK_STUDS = 500;
  * (a genuinely post-teleport report is above voidY by definition). */
 const RESPAWN_VOID_GRACE_SECONDS = 0.75;
 
-// ─── v6.2.2: idle + interest management ───
+// v6.2.2: idle + interest management
 /** Parts farther than this from EVERY player are not streamed in
  * snapshots (clients stop rendering parts at 320 studs anyway, so this
  * can never hide something a player can see) and are put to sleep early
@@ -195,7 +193,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // ─── Receive init, then load the platform engine ───
+  // Receive init, then load the platform engine
   const init: any = await new Promise((resolve) => {
     parentPort!.once('message', (m: any) => {
       if (m?.t === 'init') resolve(m);
@@ -229,7 +227,7 @@ async function main(): Promise<void> {
 
   type StudioPart = import('../../../engine/studio-store').StudioPart;
 
-  // ─── Load the world ───
+  // Load the world
   const studioState = init.studioState;
   if (!studioState || !Array.isArray(studioState.objects)) {
     fatal('init.studioState missing');
@@ -303,7 +301,7 @@ async function main(): Promise<void> {
     },
   });
 
-  // ─── Build the physics world (parts, terrain, trees - NOT players) ───
+  // Build the physics world (parts, terrain, trees - NOT players)
   // v6.2.6: no character pills exist on the server anymore. The owning
   // clients simulate their characters; parts therefore do not collide
   // with server-side player hitboxes (the classic network-ownership
@@ -335,7 +333,7 @@ async function main(): Promise<void> {
     if (isPart(obj) && !obj.anchored && (obj as StudioPart).showInWorld !== false) activeIds.add(obj.id);
   });
 
-  // ─── Players ───
+  // Players
   // v1.3 (user request): the CharacterRoot part was DELETED. The spawn
   // point comes from the studioState's spawnPoint (the wbworld export's
   // spawn_point, computed by findStudioSpawn: Spawn part > world setting)
@@ -508,13 +506,13 @@ async function main(): Promise<void> {
     pushStats(p);
   }
 
-  // ─── v6.2.1: per-player rule effects ───
+  // v6.2.1: per-player rule effects
   // The engine (in server mode) queues kill/heal/damage/set/teleport
   // effects with the ACTING player's username instead of writing the single
   // shared playState (which used to make "one player steps on lava" kill
   // EVERYONE). Effects without an actor (timer/global rules) keep the
   // classic applies-to-everyone semantics.
-  // ─── v7: per-player stats for the rules engine ───
+  // v7: per-player stats for the rules engine
   // IF conditions ("player health < 30") and $(health)/$(speed) text read
   // PER-PLAYER numbers; the authority keeps them fresh here.
   function pushStats(p: RuntimePlayer): void {
@@ -546,7 +544,7 @@ async function main(): Promise<void> {
     p.dyingTimer = 0; // a heal cancels an in-progress death
   }
 
-  // ─── v7: TARGETED screen messages (print_message with a target) ───
+  // v7: TARGETED screen messages (print_message with a target)
   // Drained as { t: 'pmsg' } to the host, which emits game:message to the
   // named players' sockets ONLY (broadcast messages ride the snapshot).
   const targetedMessages: Array<{ message: any; username: string }> = [];
@@ -611,7 +609,7 @@ async function main(): Promise<void> {
         if (p.hp < 1) { p.hp = 0; killPlayer(p); }
         break;
       }
-      // ─── v7: new rule-driven effects ───
+      // v7: new rule-driven effects
       case 'set_speed': {
         // The OWNER simulates movement, so the new speed is relayed via
         // the snapshot's spd field (the client applies it to its local
@@ -654,7 +652,7 @@ async function main(): Promise<void> {
     }
   }
 
-  // ─── Rules engine: sound relay + screen message relay ───
+  // Rules engine: sound relay + screen message relay
   const fxOut: Array<{ name: string; volume: number }> = [];
   const soundRelay = (name: string, volume: number) => {
     if (fxOut.length < 64) fxOut.push({ name, volume: Math.max(0, Math.min(1, volume)) });
@@ -687,7 +685,7 @@ async function main(): Promise<void> {
     // respawns)".
   });
 
-  // ─── Part change tracking for snapshots ───
+  // Part change tracking for snapshots
   // Transforms: compare each active body against its last broadcast.
   const lastBroadcast = new Map<string, { x: number; y: number; z: number; rx: number; ry: number; rz: number }>();
   // Rule-driven full updates: zustand replaces objects on write, so a
@@ -702,7 +700,7 @@ async function main(): Promise<void> {
   const partUpdatesOut: any[] = [];
   const ourSyncIds = new Set<string>();
 
-  // ─── v6.2.2: delta snapshot + interest state ───
+  // v6.2.2: delta snapshot + interest state
   // Players are only broadcast when they CHANGE (plus a periodic keyframe
   // of everyone). Parts only when they change AND are near a player.
   const lastPlayerBroadcast = new Map<string, {
@@ -723,7 +721,7 @@ async function main(): Promise<void> {
   let lastSentTimeOfDay: number | null = null;
   let lastSentWeather: string | null = null;
 
-  // ─── Input / click / chat / reports from the host ───
+  // Input / click / chat / reports from the host
   parentPort!.on('message', (m: any) => {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'playerJoin' && typeof m.socketId === 'string') {
@@ -749,7 +747,7 @@ async function main(): Promise<void> {
         try { weluRuntime.handlePlayerLeft(leaving.username); } catch { /* never kill the sim */ }
       }
     } else if (m.t === 'pstate' && typeof m.socketId === 'string') {
-      // ─── v6.2.6: the 0.25 s client state report (THE player channel) ───
+      // v6.2.6: the 0.25 s client state report (THE player channel)
       const p = players.get(m.socketId);
       if (p) acceptReport(p, m);
     } else if (m.t === 'killSelf' && typeof m.socketId === 'string') {
@@ -785,7 +783,7 @@ async function main(): Promise<void> {
       try { weildCodeEngine.handleChatMessage(username, String(m.message)); } catch { /* never kill the sim */ }
         try { weluRuntime.handleChat(username, String(m.message)); } catch { /* never kill the sim */ }
     } else if (m.t === 'getWorldState') {
-      // ─── v6.2.7: full-state sync for a late joiner ───
+      // v6.2.7: full-state sync for a late joiner
       // The gamehost only asks when the instance was already lived-in
       // (a fresh instance has nothing to sync - the published studio
       // state IS the truth). Sends every non-character part record with
@@ -818,7 +816,7 @@ async function main(): Promise<void> {
     }
   });
 
-  // ─── The simulation loop ───
+  // The simulation loop
   let running = true;
   // v6.2.2: starts IDLE (no players) - the tick pauses everything until
   // the first playerJoin message arrives.

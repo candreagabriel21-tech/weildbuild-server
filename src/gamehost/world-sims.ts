@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild GAME HOST, world simulation manager (v1.1)
-// ═══════════════════════════════════════════════════════════════════
 // Owns one server-authoritative world worker PER INSTANCE:
 //
 //   • ensureSim(instance): fetches the game's world from the Main
@@ -64,7 +62,7 @@ function bundleExists(): boolean {
   return bundleCandidates().some((c) => existsSync(c));
 }
 
-// ─── v6.4 SELF-HEAL: never run relay-only because of a missing bundle ───
+ // - v6.4 SELF-HEAL: never run relay-only because of a missing bundle
 // The user reported "the servers still don't run any physics" from a Render
 // deployment. The classic cause: the service's Build Command does not run
 // `npm run build` (it was created before render.yaml, or was edited), so

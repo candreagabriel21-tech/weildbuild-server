@@ -1,8 +1,6 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /users routes (faithful port of the Next.js
 // users API route: public search / Object-Key lookup / public
 // profiles, plus an authenticated paginated user listing)
-// ═══════════════════════════════════════════════════════════
 import { Router, Request } from "express";
 import { z } from "zod";
 import {
@@ -51,7 +49,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
     return res.json(results.map((u: any) => publicProfile(u, (req as any).authUser)));
   }
 
-  // ─── KEY-PROTOCOL: Look up user by Object Key (USER-1, USER-2, etc.) ───
+  // KEY-PROTOCOL: Look up user by Object Key (USER-1, USER-2, etc.)
   if (userKey) {
     const rl = await requireRateLimit("general_api", clientIp(req));
     if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });

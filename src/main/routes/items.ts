@@ -1,9 +1,7 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /items routes (faithful port of the Next.js
 // items API route). Buying items REQUIRES authentication; the
 // server is the SOLE AUTHORITY on WeBuy balances (atomic purchase,
 // transaction logging).
-// ═══════════════════════════════════════════════════════════
 import { Router, Request } from "express";
 import { z } from "zod";
 import { getUser, stripSensitiveFields, isGuestUser } from "../../db/users";

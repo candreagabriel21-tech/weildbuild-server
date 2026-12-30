@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, netcode bridge (v1.3, client side)
-// ═══════════════════════════════════════════════════════════════════
 // The channel between the GamePlayer's Socket.IO connection and the
 // play viewport's frame loop, for ROBLOX-STYLE multiplayer (v6.2.6):
 //
@@ -74,7 +72,7 @@ export interface SelfCorrection {
   receivedAt: number;
 }
 
-// ─── v6.2.5 + v6.2.6: entity interpolation (REMOTE players) ───
+// v6.2.5 + v6.2.6: entity interpolation (REMOTE players)
 // Remote characters render from a TIMESTAMPED buffer of the 4 Hz report
 // relay, sampled at a fixed delay behind arrival time. The delay must
 // cover the 250 ms report period plus arrival jitter, so the render clock
@@ -203,7 +201,7 @@ export function reportClick(partId: string): void {
   if (clickSender) clickSender(partId);
 }
 
-// ─── The bridge singleton (plain module state - one game at a time) ───
+// The bridge singleton (plain module state - one game at a time)
 
 let stateSender: StateSender | null = null;
 let lastReportSentAt = 0;

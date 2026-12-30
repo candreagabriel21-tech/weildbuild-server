@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, v6.2.1 death/respawn + per-player rule effects test
-// ═══════════════════════════════════════════════════════════════════
 // Regression test for the two reported game-breaking bugs:
 //
 //   1. "When a player dies, everyone dies", kill_player used to write
@@ -108,7 +106,7 @@ async function main(): Promise<void> {
     const findPlayer = (snap: any, id: string) =>
       Array.isArray(snap?.players) ? snap.players.find((p: any) => p.socketId === id) : undefined;
 
-    // ── Wait for Alice's death (touch fires within a couple of sim ticks) ──
+    // Wait for Alice's death (touch fires within a couple of sim ticks)
     const deathSnap = await waitMessage(worker, (m) => {
       if (m?.t !== 'snapshot') return false;
       const alice = findPlayer(m, 's-alice');
@@ -120,7 +118,7 @@ async function main(): Promise<void> {
     assert.strictEqual(deadAlice.hp, 0, 'Alice should be at 0 hp');
     assert.strictEqual(deadAlice.dying, true, 'Alice should be dying (server-side death cycle started)');
 
-    // ── BUG 1 regression: Bob must be COMPLETELY unaffected ──
+    // BUG 1 regression: Bob must be COMPLETELY unaffected
     // v6.2.2: snapshots are DELTAS - Bob standing still unchanged simply
     // is not listed. Absence IS the proof he was untouched (if he had
     // died, his hp/dying/anim changes would put him right back in).
@@ -129,7 +127,7 @@ async function main(): Promise<void> {
       'BUG 1 REGRESSION: everyone would have died before the fix');
     assert.ok(!aliveBob || (aliveBob.anim?.dying ?? false) === false, 'Bob must not show the death anim');
 
-    // ── BUG 2 regression: Alice must RESPAWN (hp back to 100, at spawn) ──
+    // BUG 2 regression: Alice must RESPAWN (hp back to 100, at spawn)
     const respawnSnap = await waitMessage(worker, (m) => {
       if (m?.t !== 'snapshot') return false;
       const alice = findPlayer(m, 's-alice');
@@ -147,7 +145,7 @@ async function main(): Promise<void> {
     assert.ok(dist < 3, `Alice should be back near the spawn point (got ${dist.toFixed(2)})`);
     assert.ok(!stillFineBob || stillFineBob.hp === 100, 'Bob must STILL be at full hp after Alice respawned');
 
-    // ── The kill brick must keep working: Alice spawns ON it again ──
+    // The kill brick must keep working: Alice spawns ON it again
     const death2 = await waitMessage(worker, (m) => {
       if (m?.t !== 'snapshot') return false;
       const alice = findPlayer(m, 's-alice');

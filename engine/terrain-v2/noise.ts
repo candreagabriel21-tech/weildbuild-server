@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // Seedable Perlin Noise - deterministic from seed
-// ═══════════════════════════════════════════════════════════════════
 //
 // Same seed → same permutation table → same noise output. Used by the
 // terrain generator so users can reproduce a world by re-entering the seed.

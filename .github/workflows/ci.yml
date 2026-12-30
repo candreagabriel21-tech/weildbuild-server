@@ -1,0 +1,23 @@
+name: CI
+
+# Runs scripts/ci.sh on every push and pull request: install, build
+# (prisma generate + tsc + bundles), the unit suites, then the smoke
+# test and the bridge test on fresh local stacks. The same script runs
+# on a developer machine.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build and test
+        run: bash scripts/ci.sh

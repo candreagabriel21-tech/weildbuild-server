@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, character movement constants (v1.1, SHARED)
-// ═══════════════════════════════════════════════════════════════════
 // Single source of truth for the character FEEL. Imported by BOTH:
 //   • the client play viewport (local prediction - singleplayer AND the
 //     prediction layer of multiplayer), and
@@ -35,7 +33,7 @@ export const SERVER_SIM_HZ = 30;
  * second = smoother motion and fresher data). Delta filtering keeps the
  * bandwidth close to the old 15 Hz idle cost. */
 export const SERVER_SNAPSHOT_HZ = 30;
-// ─── v6.2.6: ROBLOX-STYLE CLIENT-AUTHORITATIVE PLAYERS ───
+// v6.2.6: ROBLOX-STYLE CLIENT-AUTHORITATIVE PLAYERS
 /** How often each client reports its character state to the server
  * (Hz). v1.3 (user request: "upload the player's position as soon as
  * the player changes position, or every 0.05 seconds"): raised from

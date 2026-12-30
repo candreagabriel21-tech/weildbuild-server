@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, v6.2.2 duplicate session guard test
-// ═══════════════════════════════════════════════════════════════════
 // The reported bug: joining the same game twice with the same account
 // produced TWO bodies in the room (the second one often with a default
 // avatar, the "naked clone"). The guard must:
@@ -89,7 +87,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 async function main() {
   ({ signSessionToken } = await import("../src/shared/jwt"));
 
-  // ── 1. Stub Main ──
+  // 1. Stub Main
   const gameRow = {
     id: 'dupgame1', name: 'Duplicate Session Test', description: '', creator: 'e2e',
     plays: 0, max_players: 10, multiplayer: true, studioState,
@@ -111,7 +109,7 @@ async function main() {
   await new Promise<void>((r) => stubMain.listen(STUB_MAIN_PORT, r));
   console.log(`✓ stub Main listening on :${STUB_MAIN_PORT}`);
 
-  // ── 2. Boot the REAL gamehost (compiled dist) ──
+  // 2. Boot the REAL gamehost (compiled dist)
   const gamehost = spawn('node', [join(__dirname, '..', 'dist', 'gamehost', 'index.js')], {
     env: {
       ...process.env,
@@ -144,7 +142,7 @@ async function main() {
   console.log(`✓ gamehost listening on :${GAMEHOST_PORT}`);
 
   try {
-    // ── 3. Create an instance ──
+    // 3. Create an instance
     const createRes = await fetch(`http://localhost:${GAMEHOST_PORT}/internal/instances`, {
       method: 'POST',
       headers: { 'x-internal-token': INTERNAL_TOKEN, 'content-type': 'application/json' },
@@ -154,7 +152,7 @@ async function main() {
     const { instanceId } = (await createRes.json()) as { instanceId: string };
     console.log(`✓ instance created: ${instanceId}`);
 
-    // ── 4. First Alice joins and becomes ACTIVE (sends input) ──
+    // 4. First Alice joins and becomes ACTIVE (sends input)
     const alice1: Socket = io(`http://localhost:${GAMEHOST_PORT}`, {
       transports: ['websocket'], auth: { token: await signSessionToken('Alice') }, reconnection: false,
     });
@@ -172,7 +170,7 @@ async function main() {
     }, 100);
     await sleep(400);
 
-    // ── 5. Second Alice joins the SAME instance with the SAME account ──
+    // 5. Second Alice joins the SAME instance with the SAME account
     const alice2: Socket = io(`http://localhost:${GAMEHOST_PORT}`, {
       transports: ['websocket'], auth: { token: await signSessionToken('Alice') }, reconnection: false,
     });
@@ -189,7 +187,7 @@ async function main() {
     await withTimeout(alice2Gone, 8000, 'disconnect');
     console.log(`✓ duplicate join REJECTED + kicked: "${dupErr.message}"`);
 
-    // ── 6. The FIRST Alice keeps playing ──
+    // 6. The FIRST Alice keeps playing
     // (No new game:players is expected: the rejected join never entered
     // the roster, so the roster broadcast from step 4 is still the truth.)
     const stillPlaying: any = await waitEvent(alice1, 'game:state', (m: any) =>
@@ -198,7 +196,7 @@ async function main() {
     assert.equal(alice1Error.length, 0, 'the surviving session got no error');
     console.log('✓ the original session is untouched');
 
-    // ── 7. Parked-tab takeover: alice1 stops playing (no input for 5s+)
+    // 7. Parked-tab takeover: alice1 stops playing (no input for 5s+)
     //    but keeps her socket open (a background tab). A fresh window with
     //    the same account TAKES OVER the slot; the parked one is kicked
     //    with the takeover warning.
@@ -235,7 +233,7 @@ async function main() {
     assert.ok(snap3, 'the takeover session gets snapshots');
     console.log('✓ takeover session is in the game');
 
-    // ── 8. Refresh race: the takeover socket dies WITHOUT game:leave ──
+    // 8. Refresh race: the takeover socket dies WITHOUT game:leave
     //    (page refresh). A brand new join with the same account must be
     //    accepted (stale eviction) - dead connections never lock the
     //    account out.

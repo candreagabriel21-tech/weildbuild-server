@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, auth middleware (Express port of security.ts)
-// ═══════════════════════════════════════════════════════════
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import { verifySession } from "../db/sessions";
 import { getUser } from "../db/users";

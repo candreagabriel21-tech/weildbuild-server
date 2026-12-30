@@ -1,17 +1,13 @@
-// ═══════════════════════════════════════════════════════════
 // Password compatibility test, MUST pass before deployment
-// ═══════════════════════════════════════════════════════════
 // Verifies the ported scrypt algorithm produces/verifies the
-// same hashes as the original app. The ADMIN_* constants below
-// are HISTORICAL TEST VECTORS from the original supabase
-// schema.sql (pure crypto fixtures for algorithm compatibility.
-// they are NOT live credentials; no account is seeded with them
-// anywhere, see prisma/seed.ts).
+// the same hashes for the same inputs. The ADMIN_* constants below
+// are a fixed known-answer vector (pure crypto fixture for algorithm
+// compatibility; not a live credential, no account uses it).
 // No database needed, pure crypto check.
 
 import { scryptSync, timingSafeEqual, createHash, randomBytes } from "crypto";
 
-// ── Ported algorithm (must mirror src/db/users.ts) ──
+// Ported algorithm (must mirror src/db/users.ts)
 function secureHashPassword(password: string, salt: string): string {
   return scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex");
 }
@@ -31,16 +27,14 @@ function verifyPassword(password: string, storedHash: string, salt: string, hash
   }
 }
 
-// ── Known values from the original scripts/supabase-schema.sql ──
-// v1.11 security note: this is the SHA of the ORIGINAL bootstrap
-// password. The live admin password on Render was rotated after this
-// hash was generated; this test only verifies the seed logic ran and
-// produces the expected hash, NOT the live credential. Do not log in
-// to production with ADMIN_PASSWORD.
-const ADMIN_USER = "WeildBuild";
-const ADMIN_PASSWORD = "WeildBuild2026!";
-const ADMIN_SALT = "5765696c644275696c64323032362121";
-const ADMIN_HASH = "0e6899ef41a6d66844d3ef411e248c4c4bd9874047346ff8205b1c36f03268e9f9b74b16677950edf70138bc0ce74df56bfd2c1b51bdfcdefe09d6211576eeb3";
+// Known-answer vector
+// A fixed password / salt / hash triple so the scrypt parameters are
+// pinned: if anyone changes N, r, p or the key length, the recomputed
+// hash below stops matching and this test fails. The password is a
+// meaningless test string, not an account anywhere.
+const ADMIN_PASSWORD = "compat-test-vector-not-a-real-password";
+const ADMIN_SALT = "6ff7283de7ebac80227b27ead70dd456";
+const ADMIN_HASH = "925947a36f65de672eca3ff26288ce18aabe47eb7e850f726c98cc9315b2284c855bd11574b8712644ddfca155b4ce8c466b30de4e2638116bada29ebfd65cd2";
 
 let failures = 0;
 function check(name: string, ok: boolean) {
@@ -48,11 +42,11 @@ function check(name: string, ok: boolean) {
   if (!ok) failures++;
 }
 
-// 1. The seeded admin hash verifies against the known password
-check("seeded admin hash verifies (scrypt v1)", verifyPassword(ADMIN_PASSWORD, ADMIN_HASH, ADMIN_SALT, 1));
+// 1. The known hash verifies against the known password
+check("known vector verifies (scrypt v1)", verifyPassword(ADMIN_PASSWORD, ADMIN_HASH, ADMIN_SALT, 1));
 
 // 2. Same input → same hash (deterministic, matches SQL seed)
-check("recomputed hash equals seeded hash", secureHashPassword(ADMIN_PASSWORD, ADMIN_SALT) === ADMIN_HASH);
+check("recomputed hash equals known vector", secureHashPassword(ADMIN_PASSWORD, ADMIN_SALT) === ADMIN_HASH);
 
 // 3. Wrong password fails
 check("wrong password rejected", !verifyPassword("WrongPassword!", ADMIN_HASH, ADMIN_SALT, 1));

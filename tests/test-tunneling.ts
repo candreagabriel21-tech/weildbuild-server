@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, v6.2.4 anti-tunneling test (adaptive substepping)
-// ═══════════════════════════════════════════════════════════════════
 // Regression test for "characters sometimes pass through unanchored
 // parts":
 //
@@ -18,7 +16,7 @@
 // Usage: npx tsx tests/test-tunneling.ts
 
 import assert from "node:assert";
-import { PhysicsWorld } from "../engine/game-engine/physics";
+import { PhysicsWorld, ensureRapierReady } from "../engine/game-engine/physics";
 import type { StudioPart } from "../engine/studio-store";
 
 function makePart(overrides: Partial<StudioPart> & { id: string }): StudioPart {
@@ -48,6 +46,10 @@ function makePart(overrides: Partial<StudioPart> & { id: string }): StudioPart {
 }
 
 async function main(): Promise<void> {
+  // The Rapier wasm loads asynchronously; bodies added before it is ready
+  // are only queued, so wait for it first (the cannon-es version of this
+  // test could step a fresh world immediately).
+  await ensureRapierReady();
   const world = new PhysicsWorld({
     gravity: -35,
     collisionsEnabled: true,
@@ -115,12 +117,12 @@ async function main(): Promise<void> {
   assert.ok(charMoved || maxZ < 1.5,
     'the brick must have collided with the character (shove it or stop against it)');
 
-  // ── Part 2: a fast-falling character must not tunnel through a thin
+  // Part 2: a fast-falling character must not tunnel through a thin
   //    unanchored plate lying on the ground either. Several drop heights
   //    are swept because discrete 60 Hz tunneling is alignment-dependent:
   //    without substepping at least one height's step lattice straddles
   //    the whole contact band; with substepping (0.5 studs/step max) no
-  //    height ever can. ──
+  // height ever can.
   const heights = [40, 50, 60, 70, 80];
   let worstPeakFallSpeed = 0;
   for (const dropH of heights) {

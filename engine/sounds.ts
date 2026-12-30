@@ -20,7 +20,7 @@ const audioBufferCache = new Map<string, AudioBuffer>();
 let sharedContext: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 
-// ─── v1.1: sound sink (server-authoritative relay) ───
+// v1.1: sound sink (server-authoritative relay)
 // When set, playSound/playCue hand the cue to the sink INSTEAD of local
 // playback. The gamehost worker sets this to forward sound actions to the
 // players' browsers; on the normal client it stays null.

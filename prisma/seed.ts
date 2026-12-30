@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild, database seed
-// ═══════════════════════════════════════════════════════════
 // Run with:  npm run seed
 // Seeds the 35 official shop items from data/items/*.json.
 //

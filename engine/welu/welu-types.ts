@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeLua - shared types + the API reference shown in the code editor
-// ═══════════════════════════════════════════════════════════════════
 // WeLua is WeildBuild's scripting language: real Lua plus a `welu` API
 // that talks to the world (parts, players, inventory, effects, camera).
 // Scripts are plain {id, name, code, enabled} records stored per part
@@ -30,7 +28,7 @@ export function createWeluScript(name?: string): WeluScript {
   };
 }
 
-// ─── API reference (rendered by the Code editor's WeLua tab) ───
+// API reference (rendered by the Code editor's WeLua tab)
 
 export interface WeluApiEntry {
   signature: string;

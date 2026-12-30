@@ -21,7 +21,7 @@ import {
 } from "../src/shared/wbworld";
 
 async function main() {
-  // ── 1. Header layout + roundtrip ──
+  // 1. Header layout + roundtrip
   const payload = {
     format: "wbworld",
     version: 1,
@@ -64,7 +64,7 @@ async function main() {
   const bigBytes = encryptWbworldPayload(bigPayload);
   assert.ok(bigBytes.length < JSON.stringify(bigPayload).length, "deflate shrinks the payload");
 
-  // ── 2. Tamper resistance ──
+  // 2. Tamper resistance
   const tamperedHeader = Buffer.from(bytes);
   tamperedHeader[6] = 0; // claim "not compressed" - wrong AAD -> GCM must reject
   await assert.throws(() => decryptWbworldBuffer(tamperedHeader), /auth|tag|decrypt|corrupt/i, "tampered header rejected");
@@ -73,13 +73,13 @@ async function main() {
   tamperedBody[tamperedBody.length - 1] ^= 0xff; // flip a ciphertext byte
   await assert.throws(() => decryptWbworldBuffer(tamperedBody), /auth|tag|decrypt|corrupt/i, "tampered ciphertext rejected");
 
-  // ── 3. base64 helpers ──
+  // 3. base64 helpers
   const b64 = bufferToBase64(bytes);
   assert.deepEqual(bufferFromBase64(b64), bytes, "base64 roundtrip");
   assert.equal(bufferFromBase64("not!!!valid###b64"), null, "invalid base64 rejected (strict)");
   assert.equal(bufferFromBase64(""), null, "empty string rejected");
 
-  // ── 4. CROSS-COMPAT with the platform's client implementation ──
+  // 4. CROSS-COMPAT with the platform's client implementation
   // The platform module resolves extensionless imports (tsconfig paths),
   // so it must run through tsx (same runner its own test script uses).
   // We drop a tiny temp script next to its own scripts/ and run it there.

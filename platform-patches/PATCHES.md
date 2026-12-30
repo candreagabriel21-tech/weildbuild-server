@@ -14,7 +14,7 @@ The exact files in `WeildBuild_v7.9_pass19.zip` are
 ## PATCH 1 - replace `new Function(...)` in weildcode-engine.ts (RCE fix)
 
 **File:** `src/lib/weildcode-engine.ts`
-**Where:** lines 2372–2414 (the `evalExpression` method body)
+**Where:** lines 2372 to 2414 (the `evalExpression` method body)
 **Why:** `new Function('"use strict"; return (...)')` is RCE on the
 server-side world-runtime worker. A world rule with `__wb_expr`
 and a variable value containing `}; <payload>; {` injects JS
@@ -244,7 +244,7 @@ export const REMOTE_INTERP_DELAY_MS = 120;
 ### 3b. Stop Socket.IO from silently falling back to long-polling
 
 **File:** `src/components/app/GamePlayer.tsx`
-**Where:** line 409–417
+**Where:** lines 409 to 417
 
 Find:
 
@@ -290,7 +290,7 @@ Replace with:
 ### 3c. Cap the part-corrections queue lower and drop oldest, not newest
 
 **File:** `src/lib/netcode-bridge.ts`
-**Where:** line 306–312
+**Where:** lines 306 to 312
 
 Find:
 
@@ -330,7 +330,7 @@ Replace with:
 ### 3d. Fix the comment that lies about PLAYER_REPORT_HZ
 
 **File:** `src/lib/game-engine/character-constants.ts`
-**Where:** line 30–53
+**Where:** lines 30 to 53
 
 The comment on line 42 says "raised from 4 Hz to 20 Hz (one
 report per 0.05 s at most)" but the constant on line 49 is `40`.
@@ -366,9 +366,9 @@ is correct (and is what makes 3a's 120 ms delay safe).
 
 ## PATCH 4 - rotate the leaked admin password (docs + test)
 
-**Files:** `DEPLOY.md` lines 315–317, `tests/compat.ts` lines 35–38
+**Files:** `DEPLOY.md` lines 315 to 317, `tests/compat.ts` lines 35 to 38
 
-The repo ships a working admin login `WeildBuild / WeildBuild2026!`
+The repo no longer ships a default admin login (the admin comes from `ADMIN_USERNAME` / `ADMIN_PASSWORD`)
 in plaintext. Either delete those lines from `DEPLOY.md` and
 replace with "generate a random password and set it on Render",
 or rotate the password on Render and update the test vector to a
@@ -408,7 +408,7 @@ needs a migration plan. File it as a separate task.
 
 ## What these patches do NOT fix (filed for the next pass)
 
-- The Welu Lua interpreter sandbox (C5–C7 in the audit): writable
+- The Welu Lua interpreter sandbox (C5 to C7 in the audit): writable
   `_G`, no parser depth cap, no wall-clock check inside native
   loop functions. Needs a real sandbox (isolated-vm) or a manual
   review gate on world-authority scripts.

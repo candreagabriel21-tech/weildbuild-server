@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // WeLua - Stage 3: the interpreter (generator-based tree walker)
-// ═══════════════════════════════════════════════════════════════════
 // Every eval/exec method is a JS generator. A native builtin written as
 // a generator function can `yield` a SuspendSignal; the signal bubbles
 // up through every nested call to the HOST scheduler, which resumes the
@@ -18,7 +16,7 @@
 
 import { Chunk, Expr, FuncBody, Stat, TableEntry, parseLua } from './lua-parser';
 
-// ─── Values ───
+// Values
 
 export type LuaValue = null | boolean | number | string | LuaTable | LuaFunction;
 
@@ -98,7 +96,7 @@ export class LuaTable {
   }
 }
 
-// ─── Scopes (closures capture cells by reference) ───
+// Scopes (closures capture cells by reference)
 
 interface Cell { v: LuaValue }
 
@@ -121,7 +119,7 @@ function lookupCell(scope: Scope | null, name: string): Cell | null {
   return null;
 }
 
-// ─── Errors / control-flow signals ───
+// Errors / control-flow signals
 
 /** A Lua runtime error (catchable by pcall). */
 export class LuaError extends Error {
@@ -155,7 +153,7 @@ export interface YieldSignal {
   payload?: unknown;
 }
 
-// ─── Interpreter ───
+// Interpreter
 
 export interface InterpreterOptions {
   /** Wall-clock ms per host resume slice (default 100). */
@@ -201,7 +199,7 @@ export class LuaInterpreter {
     }
   }
 
-  // ─── entry point ───
+  // entry point
 
   *runChunk(chunk: Chunk, envScope?: Scope): Generator<YieldSignal, LuaValue[], unknown> {
     try {
@@ -213,7 +211,7 @@ export class LuaInterpreter {
     return [];
   }
 
-  // ─── statements ───
+  // statements
 
   *execBlock(stats: Stat[], scope: Scope): Generator<YieldSignal, void, unknown> {
     for (const stat of stats) {
@@ -364,7 +362,7 @@ export class LuaInterpreter {
     throw new LuaError('cannot assign to this expression', target.line);
   }
 
-  // ─── expressions ───
+  // expressions
 
   /** Evaluate an expression list with Lua's last-item expansion. */
   *evalExprList(exprs: Expr[], scope: Scope): Generator<YieldSignal, LuaValue[], unknown> {
@@ -608,7 +606,7 @@ export class LuaInterpreter {
     return r.value;
   }
 
-  // ─── indexing with metatables ───
+  // indexing with metatables
   // The generator versions (used by the interpreter's own paths) let an
   // __index/__newindex FUNCTION suspend - welu.wait inside a metamethod
   // works. The plain sync versions remain for TS-side callers that need
@@ -696,7 +694,7 @@ export class LuaInterpreter {
     obj.set(key, value);
   }
 
-  // ─── coercion / formatting helpers (used by natives + the runtime) ───
+  // coercion / formatting helpers (used by natives + the runtime)
 
   truthy(v: LuaValue): boolean {
     return v !== null && v !== false;
@@ -795,9 +793,7 @@ export class LuaInterpreter {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // Standard library
-// ═══════════════════════════════════════════════════════════════════
 
 /** The shared string library (also backs ("str").method indexing). */
 export const stringLib = new LuaTable();
@@ -849,7 +845,7 @@ function unpackImpl(ip: LuaInterpreter, args: LuaValue[]): LuaValue[] {
 function installStdlib(interp: LuaInterpreter): void {
   const G = interp.globals;
 
-  // ── base ──
+  // base
   G.set('_VERSION', 'Lua 5.4 (WeLua)');
   G.set('_G', G);
 
@@ -1005,7 +1001,7 @@ function installStdlib(interp: LuaInterpreter): void {
     }
   }));
 
-  // ── math ──
+  // math
   const math = new LuaTable();
   math.set('pi', Math.PI);
   math.set('huge', Infinity);
@@ -1085,10 +1081,10 @@ function installStdlib(interp: LuaInterpreter): void {
   }));
   G.set('math', math);
 
-  // ── string ──
+  // string
   installStringLib(interp, G);
 
-  // ── table ──
+  // table
   const table = new LuaTable();
   table.set('insert', native((ip, args) => {
     const t = argTable(ip, args, 0);
@@ -1181,7 +1177,7 @@ function installStdlib(interp: LuaInterpreter): void {
   } } as LuaFunction);
   G.set('table', table);
 
-  // ── os (sandboxed subset) ──
+  // os (sandboxed subset)
   const os = new LuaTable();
   os.set('time', native(() => Math.floor(Date.now() / 1000)));
   os.set('clock', native(() => performance.now() / 1000));
@@ -1203,9 +1199,7 @@ function installStdlib(interp: LuaInterpreter): void {
   G.set('os', os);
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // string library with real Lua patterns (a port of lstrlib's matcher)
-// ═══════════════════════════════════════════════════════════════════
 
 const MAX_CAPTURES = 32;
 const CAP_OPEN = -2;   // capture still open (between '(' and ')')

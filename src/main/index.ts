@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild MAIN SERVER
-// ═══════════════════════════════════════════════════════════
 // The brain of the platform: accounts, sessions, friends, games,
 // items, notifications, storage proxy, version gate and game
 // instance placement. Clients talk ONLY to this server over
@@ -24,6 +22,8 @@ import { instancesRouter, internalRouter } from "./routes/instances";
 import { internalSocialRouter } from "./routes/internal-social";
 import { bootstrapRouter } from "./routes/bootstrap";
 import { bridgeRouter, isBridgeConnected } from "../bridge/render-bridge";
+import { fastStoreStatus, shutdownFastStore } from "../bridge/fast-store";
+import { gzipResponses, bodyParseErrors } from "../shared/http";
 import { getEffectiveSettings } from "../db/settings";
 import { ensureDatabase } from "../db/ensure";
 import { prisma } from "../db/client";
@@ -33,20 +33,24 @@ assertSecrets("main");
 
 const app = express();
 
-// ── Middleware ──
+// Middleware
 app.set("trust proxy", 1); // Render sits in front (x-forwarded-for)
 app.use(cors({ origin: corsOrigin, credentials: true }));
-// v1.1: 8mb, game publishes now carry the world as an encrypted
-// .wbworld blob (base64). Compressed worlds are tiny (a 1 MB JSON world
-// lands ~20-50 KB), but the cap leaves headroom for chunky thumbnails
-// on top; anything beyond 4 MB of decoded world bytes is rejected in
-// the games route itself.
+// v1.3.0: the laptop's job results get their own, larger limit (a
+// db.tx read-back or a legacy world row can exceed the public cap).
+// Mounted first so /__bridge/result is parsed here and skipped below.
+app.use("/__bridge/result", express.json({ limit: "48mb" }));
+// v1.1: 8mb for everything the public API accepts. The limit applies
+// to the DECOMPRESSED size, so a gzipped upload cannot bypass it.
+// Clients may send Content-Encoding: gzip (express.json inflates it).
 app.use(express.json({ limit: "8mb" }));
+// v1.3.0: gzip JSON responses for clients that accept it.
+app.use(gzipResponses());
 
-// ── Bridge: laptop worker polls /__bridge/* (see src/bridge/render-bridge.ts) ──
+// Bridge: laptop worker polls /__bridge/* (see src/bridge/render-bridge.ts)
 app.use("/__bridge", bridgeRouter);
 
-// ── Health check (Render + uptime monitors) ──
+ // - Health check (Render + uptime monitors)
 // v1.10.2: THE RESPONSE IS INSTANT, ALWAYS. This endpoint decides Render's
 // deploy port-detection; a single hung relay call here fails the whole
 // deploy ("Port scan timeout reached"). Three layers guarantee it:
@@ -75,6 +79,7 @@ function healthHandler(_req: express.Request, res: express.Response) {
     service: "weildbuild-main",
     version: SERVER_VERSION,
     bridge: { connected: isBridgeConnected() },
+    fastStore: (() => { const f = fastStoreStatus(); return { pending: f.pending, degraded: f.degraded, diskOk: f.diskOk, enabled: f.enabled }; })(),
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     timestamp: new Date().toISOString(),
   });
@@ -95,7 +100,7 @@ function healthHandler(_req: express.Request, res: express.Response) {
     });
 }
 
-// ── Version gate (roadmap 2.5, client checks on boot) ──
+ // - Version gate (roadmap 2.5, client checks on boot)
 // v1.3: admin-editable, DB settings (set via WB Admin CTRL) override
 // the env vars. Response shape stays compatible with client v13.1:
 // `latest` / `minimum` / `downloadUrl` unchanged, `downloads` is new.
@@ -126,9 +131,9 @@ app.get("/version", async (_req, res) => {
   }
 });
 
-// ── Routers (mounted under /api/*, the exact same paths the
+ // - Routers (mounted under /api/*, the exact same paths the
 //    old Next.js app used, so the client only changes its base
-//    URL, nothing else) ──
+ //    URL, nothing else)
 app.use("/api/auth", authRouter);
 // v1.11.1 LATENCY FIX: /api/bootstrap returns version + user + games +
 // items + notifications in ONE round-trip. The client uses it on boot
@@ -150,15 +155,20 @@ app.use("/api/instances", instancesRouter);
 app.use("/internal/social", internalSocialRouter);
 app.use("/internal", internalRouter);
 
-// ── 404 + error handling ──
+ // - 404 + error handling
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+app.use(bodyParseErrors);
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error("[API Error] unhandled:", err?.message || err);
+  if (!res.headersSent) res.status(500).json({ error: "An internal error occurred. Please try again later." });
+});
 
 const port = config.mainPort;
 app.listen(port, () => {
-  console.log("╔══════════════════════════════════════════════════════╗");
-  console.log("║  WeildBuild MAIN SERVER listening on port " + String(port).padEnd(8) + "║");
-  console.log("║  Origins: " + JSON.stringify(config.allowedOrigins).slice(0, 38).padEnd(39) + "║");
-  console.log("╚══════════════════════════════════════════════════════╝");
+  console.log("=".repeat(56));
+  console.log("WeildBuild MAIN SERVER listening on port " + port);
+  console.log("Origins: " + JSON.stringify(config.allowedOrigins).slice(0, 70));
+  console.log("=".repeat(56));
 
   // v1.3.1: set up the database BY OURSELVES in the background
   // (schema sync + first-run seed). Render made the Shell tab a
@@ -180,3 +190,17 @@ app.listen(port, () => {
   setTimeout(sweepGuests, 30_000);
   setInterval(sweepGuests, 60 * 60 * 1000).unref();
 });
+
+// v1.3.0: on a graceful stop (Render redeploys send SIGTERM) give the
+// fast store a moment to copy everything it acknowledged to the laptop
+// before the ephemeral disk disappears with the process.
+let stopping = false;
+async function gracefulShutdown(signal: string) {
+  if (stopping) return;
+  stopping = true;
+  console.log(`[main] ${signal} received - flushing the fast store…`);
+  await shutdownFastStore(20_000);
+  process.exit(0);
+}
+process.on("SIGTERM", () => { void gracefulShutdown("SIGTERM"); });
+process.on("SIGINT", () => { void gracefulShutdown("SIGINT"); });

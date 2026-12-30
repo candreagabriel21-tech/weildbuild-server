@@ -1,12 +1,10 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild DB, sessions (JWT tickets + revocation rows)
-// ═══════════════════════════════════════════════════════════
 import { prisma } from "./client";
 import { signSessionToken, verifyTicket } from "../shared/jwt";
 import { MAX_SESSIONS_PER_USER, GUEST_SESSION_SECONDS } from "../shared/constants";
 import { isGuestName } from "../shared/safety";
 
-// ─── v1.10.3: in-memory session cache ───
+// v1.10.3: in-memory session cache
 // verifySession() runs on EVERY authenticated request and used to hit
 // Postgres each time. A small cache removes that round trip. Entries
 // live 60 s at most, and EVERY revocation path (logout, password

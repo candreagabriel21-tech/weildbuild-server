@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild DB, automatic setup on boot (v1.3.1)
-// ═══════════════════════════════════════════════════════════
 // WHY THIS EXISTS: Render made the Shell tab a paid feature, so
 // "deploy then run npm run migrate in the Shell" no longer works
 // on the free plan. From v1.3.1 the Main Server sets up the
@@ -9,7 +7,7 @@
 //   1. `prisma db push` , syncs the schema (safe to re-run: it
 //      does nothing when the database is already up to date)
 //   2. If the database is COMPLETELY empty (zero user accounts,
-//      i.e. a brand-new Neon project) it also runs the seed
+//      a brand-new database) it also runs the seed
 //      (the official shop items; admin accounts come from
 //      ADMIN_USERNAME/ADMIN_PASSWORD env vars, see bootstrapAdmin)
 //
@@ -17,7 +15,7 @@
 //   • Only the MAIN SERVER calls this, never add it to realtime
 //     or gamehost, or three services would race each other.
 //   • It runs in the background AFTER the port is bound, so the
-//     Render health check passes instantly even on a cold Neon
+//     Render health check passes instantly even on a cold start
 //     database. Every step is wrapped in try/catch: a database
 //     hiccup can never take the server down, it just retries on
 //     the next boot.
@@ -50,7 +48,7 @@ const execAsync = promisify(exec);
 // v1.10.1 BRIDGE MODE: with the laptop pull-bridge there is NO database
 // Render can reach directly. The two CLI steps below (prisma db push and
 // the tsx seed) build their own Prisma client and dial DATABASE_URL - on
-// Render that either points at the retired Neon database or at nothing,
+// Render that points at no database at all,
 // so every boot used to burn ~6 minutes of retries on a guaranteed
 // failure (and printed scary errors that were "completely harmless").
 // In bridge mode the laptop worker runs `prisma db push` on every start;
@@ -145,69 +143,116 @@ async function syncOfficialItems(): Promise<void> {
   console.log(`[db-setup] Official shop items re-synced (${synced}/${files.length} items).`);
 }
 
-// ─── v2.0: migrate v1.x encrypted game worlds back to PLAIN JSON ───
-// Games saved by v1.x carry their world as an encrypted .wbworld blob in
-// the game_worlds side table. Per the user's decision the server now
-// stores worlds as plain JSON (encryption only happens on export in the
-// create tab). This one-time-per-row migration decrypts every side-row
-// back into extra_data.studioState and deletes the side-row. Idempotent:
-// rows only in extra_data are skipped, missing side-table is fine, and a
-// row that already has a plain studioState just loses its side-row.
-async function migrateGamesToPlain(): Promise<void> {
+// v1.3.0: move game worlds to COMPRESSED storage
+// Two older formats can be on the laptop:
+//   A) v1.x: an encrypted .wbworld blob in game_worlds (starts with WBWD1)
+//   B) v2.0: plain JSON in games.extra_data.studioState
+// Both end up as gzip'd JSON with a checksum in game_worlds (WBGZ1,
+// see shared/world-store.ts). The migration is idempotent and runs
+// one game at a time. Every copy is read BACK from the laptop and
+// verified before an older copy is removed, so at every moment the
+// laptop holds at least one verified copy of the world:
+//
+//   A) decrypt -> write plain copy -> read back + compare -> drop encrypted row
+//   B) pack -> write side row -> read back + checksum -> drop plain copy
+//
+// Set WB_SKIP_WORLD_MIGRATION=1 to postpone step B (reads keep working).
+async function migrateWorlds(): Promise<void> {
   const { decryptWbworldBuffer } = await import("../shared/wbworld");
+  const { packWorld, unpackWorld, isPackedWorld } = await import("../shared/world-store");
+  const { readThrough } = await import("../bridge/fast-store");
+  const problems: string[] = [];
+
+  // A) legacy encrypted side rows -> plain copy in extra_data
   let worldRows: any[] = [];
   try {
-    worldRows = await prisma.gameWorld.findMany({ select: { gameId: true, world: true } });
+    worldRows = await prisma.gameWorld.findMany({ select: { gameId: true, world: true }, take: 500 });
   } catch {
     return; // table doesn't exist (fresh install): nothing to migrate
   }
-  let migrated = 0;
+  let decrypted = 0;
   for (const worldRow of worldRows) {
     try {
-      const game = await prisma.game.findUnique({
-        where: { id: worldRow.gameId },
-        select: { extraData: true },
-      });
+      if (isPackedWorld(worldRow.world)) continue;
+      const game = await prisma.game.findUnique({ where: { id: worldRow.gameId }, select: { extraData: true } });
       if (!game) {
-        // Game row is gone (deleted): the side-row is garbage. Drop it.
-        await prisma.gameWorld.deleteMany({ where: { gameId: worldRow.gameId } });
+        await prisma.gameWorld.deleteMany({ where: { gameId: worldRow.gameId } }); // orphan
         continue;
       }
       const extra = (game.extraData as any) || {};
       if (!extra.studioState) {
         const payload = decryptWbworldBuffer(Buffer.from(worldRow.world));
         const studioState = payload?.studioState;
-        if (studioState && typeof studioState === "object") {
-          await prisma.game.update({
-            where: { id: worldRow.gameId },
-            data: { extraData: { ...extra, studioState } as any },
-          });
-          migrated++;
-        } else {
-          console.warn(
-            `[db-setup] plain migration: game ${worldRow.gameId} has an unreadable world blob - it was left untouched`
-          );
+        if (!studioState || typeof studioState !== "object") {
+          problems.push(`${worldRow.gameId}: unreadable legacy world blob, left untouched`);
           continue;
         }
+        await prisma.game.update({ where: { id: worldRow.gameId }, data: { extraData: { ...extra, studioState } as any } });
+        const back = await readThrough("game", "findUnique", { where: { id: worldRow.gameId }, select: { extraData: true } });
+        if (!back || JSON.stringify((back as any).extraData?.studioState) !== JSON.stringify(studioState)) {
+          problems.push(`${worldRow.gameId}: plain copy did not read back, encrypted row kept`);
+          continue;
+        }
+        decrypted++;
       }
-      // Plain state exists now: the encrypted side-row is redundant.
+      // A verified plain copy exists now: the encrypted row is redundant.
       await prisma.gameWorld.deleteMany({ where: { gameId: worldRow.gameId } });
     } catch (err: any) {
-      console.warn(
-        `[db-setup] plain migration: game ${worldRow.gameId} failed (non-fatal, retried next boot): ${String(err?.message ?? err).split("\n")[0]}`
-      );
+      problems.push(`${worldRow.gameId}: ${String(err?.message ?? err).split("\n")[0]}`);
     }
   }
-  if (migrated > 0) {
-    console.log(
-      `[db-setup] plain-world migration: ${migrated} game(s) decrypted back to plain JSON storage.`
-    );
+  if (decrypted > 0) console.log(`[db-setup] world migration: ${decrypted} encrypted world(s) decrypted.`);
+
+  if (process.env.WB_SKIP_WORLD_MIGRATION === "1") {
+    console.log("[db-setup] world migration step B skipped (WB_SKIP_WORLD_MIGRATION=1)");
+    return;
+  }
+
+  // B) plain copies -> compressed side rows
+  const pageSize = 50;
+  let packed = 0;
+  let plainLeft = 0;
+  for (let offset = 0; ; offset += pageSize) {
+    const games = await prisma.game.findMany({ select: { id: true, extraData: true }, take: pageSize, skip: offset });
+    if (games.length === 0) break;
+    for (const game of games) {
+      const extra = (game.extraData as any) || {};
+      const studioState = extra.studioState;
+      if (!studioState || typeof studioState !== "object") continue;
+      try {
+        const buf = packWorld(studioState);
+        if (!buf) { problems.push(`${game.id}: world cannot be serialized, plain copy kept`); plainLeft++; continue; }
+        await prisma.gameWorld.upsert({
+          where: { gameId: game.id },
+          create: { gameId: game.id, world: buf, bytesLen: buf.length },
+          update: { world: buf, bytesLen: buf.length },
+        });
+        const back = await readThrough("gameWorld", "findUnique", { where: { gameId: game.id }, select: { world: true } });
+        const unpacked = back ? unpackWorld((back as any).world) : null;
+        if (!unpacked || JSON.stringify(unpacked.studioState) !== JSON.stringify(studioState)) {
+          problems.push(`${game.id}: compressed world did not verify, plain copy kept`);
+          plainLeft++;
+          continue;
+        }
+        const { studioState: _drop, ...rest } = extra;
+        await prisma.game.update({ where: { id: game.id }, data: { extraData: rest as any } });
+        packed++;
+      } catch (err: any) {
+        problems.push(`${game.id}: ${String(err?.message ?? err).split("\n")[0]}`);
+        plainLeft++;
+      }
+    }
+    if (games.length < pageSize) break;
+  }
+  if (packed > 0) console.log(`[db-setup] world migration: ${packed} game world(s) moved to compressed storage.`);
+  if (plainLeft > 0) console.log(`[db-setup] world migration: ${plainLeft} world(s) still in plain storage (retried next start).`);
+  if (problems.length > 0) {
+    console.warn(`[db-setup] world migration reported ${problems.length} problem(s):`);
+    for (const p of problems.slice(0, 20)) console.warn("    " + p);
   }
 }
 
-// ─────────────────────────────────────────────────────────────
 // v2.1 ADMIN BOOTSTRAP (from environment variables)
-// ─────────────────────────────────────────────────────────────
 // The old seed baked a default admin (WeildBuild / a fixed
 // password) into the repository, anyone reading the code could
 // log into every deployment that forgot to change it. The admin
@@ -290,7 +335,6 @@ function bootstrapAdminFromEnv(): void {
     });
 }
 
-// ─────────────────────────────────────────────────────────────
 // v1.10.2 BRIDGE BOOT TASKS - fully non-blocking.
 // The laptop is NOT part of the deploy: Render must bind its port and
 // answer /health instantly even when the laptop is off. These tasks
@@ -298,12 +342,11 @@ function bootstrapAdminFromEnv(): void {
 // setTimeout chain that simply polls isBridgeConnected() every 5 s and
 // starts working the moment the laptop dials in. NOTHING here is ever
 // awaited from the boot path, so nothing can delay the deploy.
-// ─────────────────────────────────────────────────────────────
 function scheduleBridgeBootTasks(): void {
   const taskList: Array<[string, () => Promise<unknown> | void]> = [
     ["admin bootstrap", () => bootstrapAdminFromEnv()],
     ["official shop item re-sync", () => syncOfficialItems()],
-    ["encrypted-world → plain storage migration", () => migrateGamesToPlain()],
+    ["world storage migration (compressed)", () => migrateWorlds()],
   ];
   let index = 0;
   const runNext = (): void => {
@@ -336,7 +379,7 @@ function scheduleBridgeBootTasks(): void {
 }
 
 export async function ensureDatabase(): Promise<void> {
-  console.log("─".repeat(58));
+  console.log("=".repeat(58));
   if (BRIDGE_MODE) {
     console.log("[db-setup] BRIDGE MODE (USE_BRIDGE=1 or no DATABASE_URL): the laptop");
     console.log("[db-setup] worker owns the database - it runs `prisma db push` on every start.");
@@ -347,10 +390,10 @@ export async function ensureDatabase(): Promise<void> {
     // laptop, and with the relay's offline fast-fail no request can hang.
     scheduleBridgeBootTasks();
     console.log("[db-setup] Bridge boot tasks scheduled (they start once the laptop dials in).");
-    console.log("─".repeat(58));
+    console.log("=".repeat(58));
     return;
   }
-  console.log("[db-setup] Automatic database setup started (v1.3.1)");
+  console.log("[db-setup] Automatic database setup started");
   console.log("[db-setup] Step 1/4, syncing database schema…");
 
   const pushed = await runWithRetries(
@@ -365,7 +408,7 @@ export async function ensureDatabase(): Promise<void> {
         "    Until it succeeds, the v1.3 admin features may not work (the\n" +
         "    version gate falls back to the environment variables)."
     );
-    console.log("─".repeat(58));
+    console.log("=".repeat(58));
     return;
   }
 
@@ -405,15 +448,14 @@ export async function ensureDatabase(): Promise<void> {
     console.warn(`[db-setup] Official item re-sync failed (non-fatal, retried on next boot): ${msg}`);
   }
 
-  // v2.0: decrypt any v1.x encrypted world rows back into plain JSON
-  // storage (idempotent; nothing to do once every row is plain).
-  console.log("[db-setup] Step 4/4, migrating encrypted worlds to plain storage…");
+  // v1.3.0: move worlds to compressed storage (idempotent).
+  console.log("[db-setup] Step 4/4, moving game worlds to compressed storage…");
   try {
-    await migrateGamesToPlain();
+    await migrateWorlds();
   } catch (err: any) {
     const msg = String(err?.message ?? err).split("\n")[0];
-    console.warn(`[db-setup] plain-world migration failed (non-fatal, retried on next boot): ${msg}`);
+    console.warn(`[db-setup] world migration failed (non-fatal, retried on next boot): ${msg}`);
   }
 
-  console.log("─".repeat(58));
+  console.log("=".repeat(58));
 }

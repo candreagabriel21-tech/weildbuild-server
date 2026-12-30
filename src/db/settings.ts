@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild DB, server settings (admin-editable, single row)
-// ═══════════════════════════════════════════════════════════
 // The WB Admin CTRL app edits these values at runtime so you can
 // change the client version gate + per-platform download links
 // WITHOUT touching Render env vars or redeploying.

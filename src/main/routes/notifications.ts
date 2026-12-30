@@ -1,9 +1,7 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild Main, /notifications routes (faithful port of the
 // Next.js notifications API route). ALL notification actions
 // REQUIRE authentication; users can only read/manage their own
 // notifications (admins may create for anyone).
-// ═══════════════════════════════════════════════════════════
 import { Router, Request } from "express";
 import { z } from "zod";
 import { getNotifications, markNotificationsRead, createNotification } from "../../db/data";

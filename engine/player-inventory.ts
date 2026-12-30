@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // Player Inventory - runtime manager for play mode
-// ═══════════════════════════════════════════════════════════════════
 // Owns everything about items while a game runs:
 //
 //   • the player's item bar (4 slots) + the backpack (the rest)
@@ -30,7 +28,7 @@ import { weildCodeEngine } from './weildcode-engine';
 import { weluRuntime } from './welu/welu-runtime';
 import { playSound } from './sounds';
 
-// ─── Bridges (module singletons, like TSF_PLAYER_BRIDGE) ───
+// Bridges (module singletons, like TSF_PLAYER_BRIDGE)
 
 /** The local player's live transform - written every frame by the play
  *  viewport, read by the held-item renderer + drop positioning. */
@@ -51,7 +49,7 @@ export const WB_INVENTORY_AIM: {
   dom: HTMLElement | null;
 } = { camera: null, dom: null };
 
-// ─── Arm angles (match the TSF/BTS conventions) ───
+// Arm angles (match the TSF/BTS conventions)
 
 export const INV_ARM_HOLD = -Math.PI / 2;      // Roblox-style arm-forward hold
 export const INV_CHOP_FROM = -2.2;             // wind-up
@@ -60,7 +58,7 @@ export const INV_SWING_TIME = 0.45;            // seconds
 const INV_USE_COOLDOWN = 0.3;
 const INV_GRAB_REACH = 14;                     // studs
 
-// ─── Runtime item ───
+// Runtime item
 
 export interface InventoryItemRuntime {
   itemId: string;
@@ -82,7 +80,7 @@ export interface InventorySnapshot {
   swingT: number; // 0..1 progress of the swing (0 = not swinging)
 }
 
-// ─── Manager ───
+// Manager
 
 class PlayerInventoryManager {
   private items = new Map<string, InventoryItemRuntime>();
@@ -120,7 +118,7 @@ class PlayerInventoryManager {
     };
   }
 
-  // ─── lifecycle ───
+  // lifecycle
 
   start(): void {
     if (this.active) return;
@@ -178,7 +176,7 @@ class PlayerInventoryManager {
     }
   }
 
-  // ─── hotbar ───
+  // hotbar
 
   selectSlot(n: number): void {
     if (!this.active || n < 0 || n >= HOTBAR_SLOT_COUNT) return;
@@ -264,7 +262,7 @@ class PlayerInventoryManager {
     return this.slots.indexOf(itemId);
   }
 
-  // ─── use (swing + fire rules) ───
+  // use (swing + fire rules)
 
   use(): boolean {
     if (!this.active || this.useCooldown > 0) return false;
@@ -290,7 +288,7 @@ class PlayerInventoryManager {
     return this.swingTimer > 0 ? 1 - this.swingTimer / INV_SWING_TIME : 0;
   }
 
-  // ─── grab (E): pull a part/group out of the world ───
+  // grab (E): pull a part/group out of the world
 
   /** Raycast the aim ray against visible parts; returns the top-most
    *  object id (a group when the hit part belongs to one). */
@@ -431,7 +429,7 @@ class PlayerInventoryManager {
     return true;
   }
 
-  // ─── Welu / rule-engine item API (window.__wbPlayerInventory) ───
+  // Welu / rule-engine item API (window.__wbPlayerInventory)
 
   giveItemByName(name: string): boolean {
     if (!this.active || !name) return false;
@@ -481,7 +479,7 @@ class PlayerInventoryManager {
     return this.heldItemId;
   }
 
-  // ─── internals ───
+  // internals
 
   private addRuntimeItem(data: InventoryItemData, origin: 'project' | 'grabbed'): InventoryItemRuntime | null {
     // de-dupe by id (a project item already in the runtime stays)
@@ -619,7 +617,7 @@ class PlayerInventoryManager {
   }
 }
 
-// ─── ray vs AABB helper ───
+// ray vs AABB helper
 
 function rayAabb(
   origin: THREE.Vector3,
@@ -654,7 +652,7 @@ function rayAabb(
   };
 }
 
-// ─── singleton + bridges ───
+// singleton + bridges
 
 export const playerInventory = new PlayerInventoryManager();
 

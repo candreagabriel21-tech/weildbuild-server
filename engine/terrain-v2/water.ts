@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
 // Water Body - independent, resizable, configurable water object
-// ═══════════════════════════════════════════════════════════════════
 //
 // Unlike the legacy sea-level water plane, a WaterBody is its own object
 // in the world. It can be moved, resized, given a custom color, and can

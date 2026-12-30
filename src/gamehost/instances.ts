@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild GAME HOST, instance manager
-// ═══════════════════════════════════════════════════════════
 // One game-host process runs MANY game instances ("mini servers").
 // Each instance = one room of one game, capped at maxPlayers
 // (default 10). The Main Server decides placement: it asks this
@@ -11,7 +9,7 @@
 import { randomBytes } from "crypto";
 import { config } from "../shared/config";
 
-// ─────────────────── Types ───────────────────
+// Types
 
 /** Broadcast body-animation state (v1.4.5 multiplayer sync). */
 export interface PlayerAnimState {
@@ -77,7 +75,7 @@ export interface InstanceStats {
 const CLOSED_LIST_MAX = 50;
 const SWEEP_INTERVAL_MS = 5000;
 
-// ─────────────────── Manager ───────────────────
+// Manager
 
 export class GameInstanceManager {
   private instances = new Map<string, GameInstance>();

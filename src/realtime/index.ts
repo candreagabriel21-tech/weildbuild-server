@@ -1,9 +1,6 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild REALTIME SERVER
-// ═══════════════════════════════════════════════════════════
 //
-// Presence, friend events, DM push and fallback in-browser
-// multiplayer rooms. Ported 1:1 from the original
+// Presence, friend events and fallback in-browser multiplayer rooms. Ported 1:1 from the original
 // socket-server/server.js, same event names, same payload
 // shapes (the client depends on them), plus two additions:
 //
@@ -14,7 +11,6 @@
 //         in socket.data.username and is the ONLY trusted
 //         identity, usernames inside payloads are ignored
 //         (anti-spoofing).
-//   NEW • dm:new, push "you have a new DM" to a recipient.
 //
 // Events (identical wire format to the old server):
 //   • user:online      , client emits { username } on connect
@@ -28,7 +24,7 @@
 //   • disconnect       , cleanup username index + all game rooms
 
 import { isGuestName, cleanText, floodLimiter, smallJson } from "../shared/safety";
-import { sessionStillValid, mayContact } from "../shared/main-client";
+import { sessionStillValid, mayContact, gateStatus, checkGate } from "../shared/main-client";
 import { createServer, IncomingMessage, ServerResponse } from "http";
 import { Server, Socket } from "socket.io";
 import { config, assertSecrets, SERVER_VERSION } from "../shared/config";
@@ -41,8 +37,8 @@ assertSecrets("realtime"); // warns if AUTH_SECRET is missing, tickets then fail
 
 const PORT = config.realtimePort;
 
-// ─── In-memory state (same shape as the old server) ───
-// username -> socket.id (routing friend requests / DM push)
+// In-memory state (same shape as the old server)
+// username -> socket.id (routing friend requests / invites)
 const usernameToSocketId = new Map<string, string>();
 // socket.id -> username (cleanup on disconnect)
 const socketIdToUsername = new Map<string, string>();
@@ -57,11 +53,10 @@ interface PlayerState {
 // gameId -> Map<socketId, PlayerState>
 const gameRooms = new Map<string, Map<string, PlayerState>>();
 
-// ─── Wire payload types (permissive: the client may omit fields) ───
+// Wire payload types (permissive: the client may omit fields)
 interface UserOnlinePayload { username?: string }
 interface FriendRequestPayload { from?: string; to?: string }
 interface FriendAcceptedPayload { username?: string; friend?: string }
-interface DmNewPayload { from?: string; to?: string }
 interface GameInvitePayload { from?: string; to?: string; gameId?: string; gameName?: string; instanceId?: string }
 interface GameJoinPayload { gameId?: string; username?: string; avatar?: unknown }
 interface GameMovePayload { gameId?: string; position?: number[]; rotation?: number[] }
@@ -74,7 +69,7 @@ function verifiedUsername(socket: Socket): string | undefined {
   return u;
 }
 
-// ─── Helpers ───
+// Helpers
 function getPlayersInGame(gameId: string): PlayerState[] {
   const room = gameRooms.get(gameId);
   if (!room) return [];
@@ -112,7 +107,7 @@ function leaveGameRoom(socket: Socket, gameId: string): PlayerState | undefined 
   return player;
 }
 
-// ─── HTTP server with health check ───
+// HTTP server with health check
 const realtimeStartedAt = Date.now();
 const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
   // Render pings this endpoint to check if the service is alive.
@@ -127,13 +122,16 @@ const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
       version: SERVER_VERSION,
       connectedUsers: usernameToSocketId.size,
       activeGames: gameRooms.size,
+      // ok = the last question to Main was answered; anything else means
+      // friend pushes / invites are being dropped (see the log).
+      mainGate: gateStatus(),
       uptimeSeconds: Math.floor((Date.now() - realtimeStartedAt) / 1000),
       timestamp: new Date().toISOString(),
     }));
     return;
   }
 
-  // ─── v1.4.7: Main → Realtime moderation push ───
+  // v1.4.7: Main → Realtime moderation push
   // The Main Server calls this the INSTANT an admin warns/bans a player,
   // so the pop-up lands on the player's screen with zero polling delay.
   // Auth: the shared INTERNAL_TOKEN header (same scheme Main ↔ game hosts
@@ -202,7 +200,7 @@ const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
     return;
   }
 
-  // ─── v1.9.0: Main → Realtime announcement push ───
+  // v1.9.0: Main → Realtime announcement push
   // The top admin sends a "WeildBuild Update" letter via Main; Main saves
   // the inbox copies and then calls this so ONLINE players get the small
   // toast (and the clickable letter) instantly. Auth: the shared
@@ -261,7 +259,7 @@ const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
   res.end("Not found");
 });
 
-// ─── Socket.IO server ───
+// Socket.IO server
 // CORS: configured origins AND any Render URL (preview/prod).
 // Requests with no Origin header (desktop app, curl) are allowed.
 // same policy as the Main Server.
@@ -288,7 +286,7 @@ const io = new Server(httpServer, {
   maxHttpBufferSize: 1e6,
 });
 
-// ─── JWT handshake auth (NEW) ───
+// JWT handshake auth (NEW)
 // Client connects with io(url, { auth: { token: "<jwt>" } }).
 // Invalid/missing ticket → connection REJECTED.
 io.use(async (socket, next) => {
@@ -320,11 +318,11 @@ setInterval(async () => {
 const chatFlood = floodLimiter(5, 5000);
 const pingFlood = floodLimiter(10, 10_000);
 
-// ─── Connection handler ───
+// Connection handler
 io.on("connection", (socket: Socket) => {
   console.log(`[connect] ${verifiedUsername(socket) || socket.id} (${socket.id})`);
 
-  // ─── User presence ───
+  // User presence
   socket.on("user:online", (_payload: UserOnlinePayload) => {
     // Anti-spoof: username comes from the verified JWT, never the payload.
     const username = verifiedUsername(socket);
@@ -334,7 +332,7 @@ io.on("connection", (socket: Socket) => {
     usernameToSocketId.set(username, socket.id);
   });
 
-  // ─── Friend request routing ───
+  // Friend request routing
   // Client emits: socket.emit("friend:request", { from, to })
   // Server routes to the target user's socket by username.
   socket.on("friend:request", async (payload: FriendRequestPayload) => {
@@ -366,25 +364,7 @@ io.on("connection", (socket: Socket) => {
     }
   });
 
-  // ─── DM push (NEW) ───
-  // The sender's client emits this AFTER the HTTP DM send succeeds;
-  // the recipient then refreshes their chat.
-  socket.on("dm:new", async (payload: DmNewPayload) => {
-    const { from, to } = payload;
-    if (!from || !to) return;
-    if (from !== verifiedUsername(socket)) return; // anti-spoof
-    if (!pingFlood(from) || !(await mayContact(from, to, "friend"))) return;
-    const targetSocketId = usernameToSocketId.get(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("dm:new", { from, to });
-      console.log(`[dm:new] ${from} → ${to}`);
-    } else {
-      // Recipient offline, they'll fetch the DM on next login
-      console.log(`[dm:new] ${from} → ${to} (offline, not relayed)`);
-    }
-  });
-
-  // ─── Game invite push (NEW, user request) ───
+  // Game invite push (NEW, user request)
   // "Invite friend" inside a multiplayer game: the sender emits
   // { to, gameId, gameName }. The recipient gets an instant notification
   // pop-up (same delivery style as announcements). Sender identity comes
@@ -408,7 +388,7 @@ io.on("connection", (socket: Socket) => {
     }
   });
 
-  // ─── Multiplayer game events ───
+  // Multiplayer game events
   socket.on("game:join", (payload: GameJoinPayload) => {
     const { gameId, avatar } = payload;
     // Anti-spoof: the stored/broadcast username is the verified identity.
@@ -499,7 +479,7 @@ io.on("connection", (socket: Socket) => {
     }
   });
 
-  // ─── Disconnect cleanup ───
+  // Disconnect cleanup
   socket.on("disconnect", () => {
     const username = socketIdToUsername.get(socket.id);
     console.log(`[disconnect] ${username || socket.id}`);
@@ -525,16 +505,23 @@ io.on("connection", (socket: Socket) => {
   });
 });
 
-// ─── Start ───
+// Start
 httpServer.listen(PORT, () => {
-  console.log("╔══════════════════════════════════════════════════════╗");
-  console.log(`║  WeildBuild REALTIME SERVER listening on port ${String(PORT).padEnd(6)} ║`);
-  console.log(`║  Allowed origins: ${JSON.stringify(config.allowedOrigins).slice(0, 35).padEnd(35)}║`);
-  console.log("║  + any https://*.onrender.com origin                 ║");
-  console.log("╚══════════════════════════════════════════════════════╝");
+  console.log("=".repeat(56));
+  console.log(`WeildBuild REALTIME SERVER listening on port ${PORT}`);
+  console.log("Allowed origins: " + JSON.stringify(config.allowedOrigins).slice(0, 70) + " + any https://*.onrender.com origin");
+  console.log("=".repeat(56));
+  // One question to Main right away: a wrong INTERNAL_TOKEN or an
+  // unreachable Main would otherwise only show as "friend pushes never
+  // arrive" (every relay fails closed, silently).
+  void checkGate().then((g) => {
+    if (g.status === "ok") console.log("[boot] Main Server gate OK: friend pushes and invites are delivered.");
+    else if (g.status === "unauthorized") console.warn(`[boot] !!! Main Server rejected this service's INTERNAL_TOKEN (${g.detail}). Friend pushes and invites are NOT delivered until both services share one token.`);
+    else if (g.status !== "unchecked") console.warn(`[boot] !!! Could not ask Main Server a question (${g.status}: ${g.detail}). Friend pushes and invites are NOT delivered until it answers.`);
+  });
 });
 
-// ─── Graceful shutdown ───
+ // - Graceful shutdown
 function shutdown(signal: string): void {
   console.log(`Received ${signal}, shutting down...`);
   io.close(() => {

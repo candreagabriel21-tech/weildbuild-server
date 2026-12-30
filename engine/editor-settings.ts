@@ -1,8 +1,6 @@
 'use client';
 
-// ═══════════════════════════════════════════════════════════════════
 // WeildBuild, device-level editor settings (pass 26)
-// ═══════════════════════════════════════════════════════════════════
 // Device-level editor knobs (pass 26 + pass 26.1):
 //
 //   • Auto-Save Interval - how many minutes between Auto-Saves (0 = off).

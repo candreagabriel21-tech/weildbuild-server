@@ -21,6 +21,12 @@ install-log.txt
 pid.txt
 tmp-import-test.mjs
 
+# --- Bridge auto-update state (laptop-only) ---
+.bridge-managed.json
+.bridge-backups/
+.bridge-update-staging/
+.bridge-restarts
+
 # --- OS junk ---
 .DS_Store
 Thumbs.db

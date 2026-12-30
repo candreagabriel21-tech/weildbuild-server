@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild GAME HOST SERVICE
-// ═══════════════════════════════════════════════════════════
 // The classic "mini server" runner. One process hosts MANY
 // game instances; the Main Server decides placement:
 //   1. Client asks Main  POST /instances/join
@@ -114,15 +112,13 @@ if (!workerBundleOk) {
   );
 }
 
-// ═══════════════════════════════════════════
 // HTTP server (shared with Socket.IO)
-// ═══════════════════════════════════════════
 
 const app = express();
 app.set("trust proxy", 1); // Render sits in front
 app.use(express.json({ limit: "1mb" }));
 
-// ── Health check (Render + monitoring) ──
+// Health check (Render + monitoring)
 // v1.3: allow any origin so the WB Admin CTRL desktop app can poll
 // uptime too (plain GET, no credentials, safe for *).
 app.use("/health", (_req: express.Request, res: express.Response, next: () => void) => {
@@ -153,7 +149,7 @@ function healthHandler(_req: express.Request, res: express.Response) {
   });
 }
 
-// ── Internal: Main Server asks us to create an instance ──
+// Internal: Main Server asks us to create an instance
 app.post("/internal/instances", (req, res) => {
   const token = req.headers["x-internal-token"];
   if (!config.internalToken || token !== config.internalToken) {
@@ -188,16 +184,14 @@ app.post("/internal/instances", (req, res) => {
   return res.status(201).json({ instanceId, gameId, maxPlayers });
 });
 
-// ── 404 + JSON error handling ──
+// 404 + JSON error handling
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error("[gamehost] HTTP error:", err instanceof Error ? err.message : err);
   if (!res.headersSent) res.status(400).json({ error: "Invalid request" });
 });
 
-// ═══════════════════════════════════════════
 // Registration + heartbeat to Main Server
-// ═══════════════════════════════════════════
 
 async function registerWithMain(): Promise<void> {
   const res = await fetch(`${MAIN}/internal/hosts/register`, {
@@ -347,9 +341,7 @@ function extractGame(data: unknown): unknown {
   return data;
 }
 
-// ═══════════════════════════════════════════
 // Socket.IO server (same HTTP server)
-// ═══════════════════════════════════════════
 
 const httpServer = createServer(app);
 
@@ -368,7 +360,7 @@ const io = new Server(httpServer, {
   maxHttpBufferSize: 1e6,
 });
 
-// ── Handshake auth: verify the session ticket signed by Main ──
+ // - Handshake auth: verify the session ticket signed by Main
 io.use(async (socket, next) => {
   const token = socket.handshake.auth?.token;
   if (typeof token !== "string" || !token) {
@@ -390,7 +382,7 @@ setInterval(async () => {
   }
 }, 60_000).unref();
 
-// ── Helpers ──
+ // - Helpers
 
 /** The authenticated username for a socket (never trust the client's claim). */
 function authName(socket: Socket): string {
@@ -415,7 +407,7 @@ function resolvePlayerInstance(socketId: string, instanceId: unknown): GameInsta
   return instance;
 }
 
-// ── Connection handler ──
+// Connection handler
 io.on("connection", (socket) => {
   console.log(`[gamehost] connect ${socket.id} (${authName(socket)})`);
   // v6.2.2: last gameplay activity (input/chat/click/move). The duplicate
@@ -423,7 +415,7 @@ io.on("connection", (socket) => {
   // newcomer) from a parked/background one (let the newcomer take over).
   socket.data.lastSeen = Date.now();
 
-  // ── game:join { instanceId, gameId, username, avatar } ──
+  // game:join { instanceId, gameId, username, avatar }
   socket.on("game:join", (payload: unknown) => {
     const p = asRecord(payload);
     const username = authName(socket); // authenticated name always wins (anti-spoof)
@@ -456,7 +448,7 @@ io.on("connection", (socket) => {
       return;
     }
 
-    // ── v6.2.2: DUPLICATE SESSION GUARD ──
+    // v6.2.2: DUPLICATE SESSION GUARD
     // The same account joining the same instance twice used to produce TWO
     // bodies in the room (the second one often stuck with a default avatar,
     // the "naked clone" report). One account, one body, per instance:
@@ -568,7 +560,7 @@ io.on("connection", (socket) => {
     );
   });
 
-  // ── game:pstate { instanceId, x, y, z, yaw, walking, jumping, sprint } ──
+  // game:pstate { instanceId, x, y, z, yaw, walking, jumping, sprint }
   // v6.2.6: THE player channel of the Roblox-style model. Each client
   // simulates its OWN character locally (the full singleplayer feel) and
   // reports its state every 0.25 s; the worker applies light checks
@@ -597,7 +589,7 @@ io.on("connection", (socket) => {
     worldSims.pstate(instance.id, socket.id, p);
   });
 
-  // ── bts:action { instanceId, kind: 'place'|'break'|'rotate'|'claim', ... } ──
+  // bts:action { instanceId, kind: 'place'|'break'|'rotate'|'claim', ... }
   // v7.1 pass 12 (fix 3): a Build to Survive player's build/claim request.
   // The room validates it (phase, plot ownership, cooldown, record shape)
   // and rebroadcasts the effect to the room - blocks ride the existing
@@ -612,7 +604,7 @@ io.on("connection", (socket) => {
     btsRooms.action(instance.id, socket.id, p);
   });
 
-  // ── game:syncWorld ──
+  // game:syncWorld
   // v6.2.7: a joiner asks for the instance's CURRENT full world state
   // (objects, joints, rule variables) so it starts where everyone else
   // is - settled physics, rule-created parts, changed colors - instead
@@ -654,7 +646,7 @@ io.on("connection", (socket) => {
     );
   });
 
-  // ── game:input { instanceId, x, z, jump, sprint, yaw } ──
+  // game:input { instanceId, x, z, jump, sprint, yaw }
   // v6.2.6 LEGACY: the old authority-side movement channel. The server no
   // longer simulates characters (each client owns its own body now and
   // reports via game:pstate), so these are accepted and silently ignored -
@@ -669,7 +661,7 @@ io.on("connection", (socket) => {
     worldSims.input(instance.id, socket.id, p);
   });
 
-  // ── game:click { instanceId, partId } ──
+  // game:click { instanceId, partId }
   // v1.1: on_click rules run on the authority - a click is a REQUEST,
   // the worker's engine decides what happens.
   // v6.2.1: the clicker's username rides along so player-targeting rules
@@ -685,7 +677,7 @@ io.on("connection", (socket) => {
     worldSims.click(instance.id, partId, player?.username);
   });
 
-  // ── kill.self { instanceId } ── Reset Character.
+  // kill.self { instanceId } - Reset Character.
   // The target is always the sender's own socket, never a name from the
   // payload, so a player cannot use this on anyone else.
   socket.on("kill.self", (payload: unknown) => {
@@ -697,7 +689,7 @@ io.on("connection", (socket) => {
     else worldSims.killSelf(instance.id, socket.id);
   });
 
-  // ── game:itemused { instanceId, itemName } ──
+  // game:itemused { instanceId, itemName }
   // pass 27.2: the held item only exists on the holder's screen, so item
   // use is a client-only event - relay it so the host's WeLua onItemUsed
   // scripts (magic sword etc.) run with real world authority.
@@ -712,7 +704,7 @@ io.on("connection", (socket) => {
     worldSims.itemUsed(instance.id, itemName, player?.username);
   });
 
-  // ── game:move { instanceId, position, rotation, anim? } ──
+  // game:move { instanceId, position, rotation, anim? }
   // v1.4.5: the payload now optionally carries the player's body-animation
   // state (walking/jumping/dying/sprint). It is validated to a small
   // boolean record and relayed to the room so OTHER players see the same
@@ -761,7 +753,7 @@ io.on("connection", (socket) => {
     });
   });
 
-  // ── game:chat { instanceId, username, message } ──
+  // game:chat { instanceId, username, message }
   // v1.9.2 GUEST RULES: guests can neither SEND nor SEE in-game chat.
   // The WeildBuild client hides the whole chat panel for guests; these
   // server rules are the backstop against tampered clients.
@@ -804,7 +796,7 @@ io.on("connection", (socket) => {
     }
   });
 
-  // ── game:leave { instanceId } ──
+  // game:leave { instanceId }
   socket.on("game:leave", (payload: unknown) => {
     const p = asRecord(payload);
     const instanceId = typeof p.instanceId === "string" ? p.instanceId : undefined;
@@ -822,7 +814,7 @@ io.on("connection", (socket) => {
     );
   });
 
-  // ── disconnect: remove from any instance ──
+  // disconnect: remove from any instance
   socket.on("disconnect", () => {
     const removed = manager.removePlayer(socket.id);
     console.log(`[gamehost] disconnect ${socket.id} (${authName(socket)})`);
@@ -843,18 +835,15 @@ io.on("connection", (socket) => {
   });
 });
 
-// ═══════════════════════════════════════════
 // Boot + graceful shutdown
-// ═══════════════════════════════════════════
 
 const port = config.gamehostPort;
 httpServer.listen(port, () => {
-  console.log("╔══════════════════════════════════════════════════════╗");
-  console.log(`║  WeildBuild GAME HOST listening on port ${String(port).padEnd(9)}║`);
-  console.log(`║  Host: ${(config.host.id + " (" + config.host.label + ")").slice(0, 40).padEnd(42)}║`);
-  console.log(`║  Max instances: ${String(config.host.maxInstances).slice(0, 30).padEnd(31)}║`);
-  console.log(`║  Main: ${config.host.mainServerUrl.slice(0, 43).padEnd(44)}║`);
-  console.log("╚══════════════════════════════════════════════════════╝");
+  console.log("=".repeat(56));
+  console.log(`WeildBuild GAME HOST listening on port ${port}`);
+  console.log(`Host: ${config.host.id} (${config.host.label}), max instances: ${config.host.maxInstances}`);
+  console.log(`Main: ${config.host.mainServerUrl}`);
+  console.log("=".repeat(56));
   // v1.4.2: catch the most common deployment mistake right at boot, a
   // MAIN_SERVER_URL that was never set (or still points at localhost). On
   // Render (RENDER_EXTERNAL_URL present) that's ALWAYS wrong and gets the

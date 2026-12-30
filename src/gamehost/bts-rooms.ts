@@ -1,6 +1,4 @@
-// ═══════════════════════════════════════════════════════════
 // WeildBuild GAME HOST, Build to Survive rooms (v7.1 pass 12)
-// ═══════════════════════════════════════════════════════════
 // Server-authoritative multiplayer for the pre-added "Build to Survive"
 // game (fix 3: the client used to hard-route every pre-added game to
 // solo - no socket, no other players, period).
@@ -40,9 +38,9 @@ export function isBtsGameId(gameId: string): boolean {
   return gameId === BTS_GAME_ID;
 }
 
-// ─── Tuning (mirrors the client constants in platform/src/lib/build-to-survive.ts;
+// Tuning (mirrors the client constants in platform/src/lib/build-to-survive.ts;
 // duplicated on purpose - the server cannot import client code and MUST own
-// the authoritative values) ───
+// the authoritative values)
 
 const BUILD_TIME = 150; // 2:30 build phase (s)
 const DISASTER_TIME = 20; // survive this long (s)
@@ -123,7 +121,7 @@ function plotAt(x: number, z: number): Plot | null {
   return null;
 }
 
-// ─── Room state types (wire shapes; the client mirrors these) ───
+// Room state types (wire shapes; the client mirrors these)
 
 interface BtsPlayer {
   socketId: string;
@@ -169,7 +167,7 @@ interface BtsBlock {
   cx: number; cz: number; cy: number;
 }
 
-// ─── The room ───
+// The room
 
 class BtsRoom {
   private players = new Map<string, BtsPlayer>();
@@ -202,7 +200,7 @@ class BtsRoom {
     private emitBtsState: (payload: unknown) => void,
   ) {}
 
-  // ─── Players ───
+  // Players
 
   join(socketId: string, username: string): void {
     this.players.set(socketId, {
@@ -290,7 +288,7 @@ class BtsRoom {
     player.sprint = p.sprint;
   }
 
-  // ─── Actions (place / break / rotate / claim) ───
+  // Actions (place / break / rotate / claim)
 
   action(socketId: string, payload: Record<string, unknown>): void {
     const player = this.players.get(socketId);
@@ -428,7 +426,7 @@ class BtsRoom {
     return !!plot && this.claims.get(plot.id) === player.username;
   }
 
-  // ─── Simulation (10 Hz) ───
+  // Simulation (10 Hz)
 
   tick(dt: number): void {
     // Life state for everyone.
@@ -697,7 +695,7 @@ class BtsRoom {
     }
   }
 
-  // ─── Snapshots ───
+  // Snapshots
 
   /** game:state player entries (the exact shape the worker emits, so the
    *  existing client renders remote players + applies self life state). */
@@ -786,7 +784,7 @@ class BtsRoom {
   }
 }
 
-// ─── Manager (one room per instance, dies with it) ───
+// Manager (one room per instance, dies with it)
 
 type GameStateListener = (instanceId: string, payload: unknown, targetedSocketId?: string) => void;
 type BtsStateListener = (instanceId: string, payload: unknown) => void;
