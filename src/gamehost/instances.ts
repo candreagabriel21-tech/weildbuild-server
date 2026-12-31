@@ -169,7 +169,11 @@ export class GameInstanceManager {
     }
   }
 
-  /** Snapshot for the Main Server heartbeat: running + recently-closed. */
+  /** Snapshot for the Main Server heartbeat: running + recently-closed.
+   * The closed entries are handed over ONCE: Main is told about each closed
+   * room a single time and the list is emptied here. (It used to grow to
+   * 50 entries and be re-sent on every heartbeat forever, which made Main
+   * re-write every dead room to its database every 15 s.) */
   listForHeartbeat(): HeartbeatInstanceEntry[] {
     const running: HeartbeatInstanceEntry[] = Array.from(this.instances.values()).map((i) => ({
       id: i.id,
@@ -184,6 +188,7 @@ export class GameInstanceManager {
       players: 0,
       status: "closed",
     }));
+    this.closedList = [];
     return [...running, ...closed];
   }
 

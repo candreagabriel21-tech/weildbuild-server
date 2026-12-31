@@ -14,6 +14,7 @@
 // unchanged.
 
 import { isGuestName, cleanText, floodLimiter, smallJson } from "../shared/safety";
+import { randomBytes } from "crypto";
 import { sessionStillValid } from "../shared/main-client";
 import express from "express";
 import { createServer } from "http";
@@ -23,7 +24,7 @@ import { Server, Socket } from "socket.io";
 import { config, assertSecrets, SERVER_VERSION } from "../shared/config";
 import { verifyTicket } from "../shared/jwt";
 import { corsOrigin } from "../shared/http";
-import { GameInstanceManager, GameInstance } from "./instances";
+import { GameInstanceManager, GameInstance, type GamePlayer } from "./instances";
 import { WorldSimManager, tryBuildWorkerBundle } from "./world-sims";
 import { BtsRoomManager, isBtsGameId } from "./bts-rooms";
 
@@ -258,9 +259,14 @@ function startReRegistrationLoop(): void {
   }, intervalMs);
 }
 
-/** Every heartbeatIntervalMs: report running/closed instances to Main. */
+/** Every heartbeatIntervalMs: report running/closed instances to Main.
+ * One heartbeat in flight at a time: a slow Main must never make a fresh
+ * 15 s tick stack another request on top of the last unfinished one. */
+let heartbeatInFlight = false;
 function startHeartbeat(): void {
   setInterval(() => {
+    if (heartbeatInFlight) return;
+    heartbeatInFlight = true;
     const body = JSON.stringify({
       hostId: config.host.id,
       instances: manager.listForHeartbeat(),
@@ -278,7 +284,7 @@ function startHeartbeat(): void {
           return;
         }
         // v1.4.2 self-heal: Main answers { reRegister: true } when our host
-        // row is missing from its database (fresh DB / wiped registry).
+        // row is missing from its registry (fresh Main / wiped registry).
         // re-register immediately instead of failing forever.
         try {
           const data = (await res.json()) as { reRegister?: boolean };
@@ -295,7 +301,8 @@ function startHeartbeat(): void {
       })
       .catch((e: unknown) =>
         console.warn(`[gamehost] heartbeat failed: ${e instanceof Error ? e.message : e}`)
-      );
+      )
+      .finally(() => { heartbeatInFlight = false; });
   }, config.host.heartbeatIntervalMs);
 }
 
@@ -407,16 +414,79 @@ function resolvePlayerInstance(socketId: string, instanceId: unknown): GameInsta
   return instance;
 }
 
+// - Room membership: one account, one body per room
+//
+// A second connection for an account that is already in a room is only a
+// duplicate if the FIRST connection is really alive. Whether it is cannot be
+// read off the socket: after an abrupt leave (page navigated away, tab
+// closed, laptop asleep, Wi-Fi switched to cellular) the old connection
+// stays "connected" and its last packet stays fresh for a while, so a
+// time-based guess cannot tell "died two seconds ago" from "playing in
+// another tab". The only reliable test is to ASK it.
+
+/** How long a session has to answer the probe before it counts as dead. */
+const PROBE_DEADLINE_MS = 1200;
+
+/** Another socket already in `instance` under the same account, if any. */
+function otherSession(instance: GameInstance, username: string, exceptSocketId: string): string | null {
+  for (const [sid, p] of instance.players) {
+    if (p.username === username && sid !== exceptSocketId) return sid;
+  }
+  return null;
+}
+
+/** Ask a session whether it is alive. Resolves true only on a fresh answer. */
+function probeSession(socketId: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const target = io.sockets.sockets.get(socketId);
+    if (!target || !target.connected) return resolve(false);
+    const probeId = randomBytes(8).toString("hex");
+    let settled = false;
+    const finish = (alive: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      target.off("game:probeAck", onAck);
+      target.off("disconnect", onGone);
+      resolve(alive);
+    };
+    const onAck = (payload: unknown): void => {
+      if (asRecord(payload).probeId === probeId) finish(true);
+    };
+    const onGone = (): void => finish(false);
+    const timer = setTimeout(() => finish(false), PROBE_DEADLINE_MS);
+    target.on("game:probeAck", onAck);
+    target.on("disconnect", onGone);
+    try {
+      target.emit("game:probe", { probeId });
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/** Take a socket out of whatever room it is in and tell that room. */
+function leaveRoom(socketId: string, instanceId?: string): { instance: GameInstance; player: GamePlayer } | null {
+  const removed = manager.removePlayer(socketId, instanceId);
+  if (!removed) return null;
+  worldSims.playerLeft(removed.instance.id, socketId, removed.player.username);
+  btsRooms.leave(removed.instance.id, socketId);
+  const room = `instance:${removed.instance.id}`;
+  io.sockets.sockets.get(socketId)?.leave(room);
+  io.to(room).emit("game:playerLeft", { socketId, username: removed.player.username });
+  io.to(room).emit("game:players", manager.getPlayers(removed.instance));
+  console.log(
+    `[gamehost] ${removed.player.username} left instance ${removed.instance.id} (${removed.instance.players.size} remain)`
+  );
+  return removed;
+}
+
 // Connection handler
 io.on("connection", (socket) => {
   console.log(`[gamehost] connect ${socket.id} (${authName(socket)})`);
-  // v6.2.2: last gameplay activity (input/chat/click/move). The duplicate
-  // session guard uses it to tell an ACTIVE second window (reject the
-  // newcomer) from a parked/background one (let the newcomer take over).
-  socket.data.lastSeen = Date.now();
 
-  // game:join { instanceId, gameId, username, avatar }
-  socket.on("game:join", (payload: unknown) => {
+  // game:join { instanceId, gameId, username, avatar, takeover? }
+  socket.on("game:join", async (payload: unknown) => {
     const p = asRecord(payload);
     const username = authName(socket); // authenticated name always wins (anti-spoof)
     const claimed = typeof p.username === "string" ? p.username : "";
@@ -448,59 +518,50 @@ io.on("connection", (socket) => {
       return;
     }
 
-    // v6.2.2: DUPLICATE SESSION GUARD
-    // The same account joining the same instance twice used to produce TWO
-    // bodies in the room (the second one often stuck with a default avatar,
-    // the "naked clone" report). One account, one body, per instance:
-    //   • old session gone (refresh race, dead transport) -> evict the
-    //     stale entry silently and let this join through
-    //   • old session parked (socket alive but no gameplay packets for a
-    //     while, e.g. a background tab) -> the newcomer TAKES OVER, the
-    //     parked socket is kicked with a warning
-    //   • old session actively playing -> the NEWCOMER is rejected with a
-    //     warning and disconnected (the literal "joined twice, get kicked"
-    //     request)
-    const DUPLICATE_SILENCE_MS = 5000;
-    let duplicate: { socketId: string; live: boolean; active: boolean } | null = null;
-    for (const [sid, p] of instance.players) {
-      if (p.username !== username || sid === socket.id) continue;
-      const oldSocket = io.sockets.sockets.get(sid);
-      const live = !!oldSocket && oldSocket.connected;
-      const lastSeen = typeof oldSocket?.data?.lastSeen === "number" ? oldSocket.data.lastSeen : 0;
-      duplicate = { socketId: sid, live, active: live && Date.now() - lastSeen <= DUPLICATE_SILENCE_MS };
-      break;
-    }
-    if (duplicate) {
-      if (duplicate.active) {
-        // Genuinely playing in another window right now: kick the newcomer.
+    // ONE ACCOUNT, ONE BODY PER ROOM.
+    //   • the other session answers the probe -> it is really playing (another
+    //     tab / device). The newcomer is rejected, unless it asked for a
+    //     takeover, in which case the old session is kicked with a notice.
+    //   • no answer -> it is dead (abrupt leave). It is evicted silently and
+    //     the newcomer joins - re-entering right after leaving just works.
+    const stale = otherSession(instance, username, socket.id);
+    if (stale) {
+      const alive = await probeSession(stale);
+      // The room may have emptied and been disposed while we waited.
+      if (!manager.getInstance(instanceId)) {
         socket.emit("game:error", {
-          code: "duplicate_session",
-          message:
-            "You are already playing this game in another window or on another device. Close that one, then join again.",
+          code: "instance_not_found",
+          message: "Game instance not found. It may have closed. Join the game again.",
         });
-        socket.disconnect(true);
-        console.log(
-          `[gamehost] duplicate join rejected: ${username} (already active on socket ${duplicate.socketId})`
-        );
         return;
       }
-      // Stale or parked: evict the old entry, then continue with this join.
-      manager.removePlayer(duplicate.socketId, instance.id);
-      worldSims.playerLeft(instance.id, duplicate.socketId, username);
-      btsRooms.leave(instance.id, duplicate.socketId);
-      io.to(`instance:${instance.id}`).emit("game:playerLeft", { socketId: duplicate.socketId, username });
-      io.to(`instance:${instance.id}`).emit("game:players", manager.getPlayers(instance));
-      if (duplicate.live) {
-        const oldSocket = io.sockets.sockets.get(duplicate.socketId);
-        oldSocket?.emit("game:error", {
+      if (alive && p.takeover !== true) {
+        socket.emit("game:error", {
           code: "duplicate_session",
-          message: "This game was opened again with your account in another window. Only one window can play at a time.",
+          role: "newcomer",
+          message:
+            "You are already playing this game in another window or on another device. Close that one, or take over here.",
         });
-        oldSocket?.disconnect(true);
-        console.log(`[gamehost] parked session taken over: ${username} (${duplicate.socketId} -> ${socket.id})`);
-      } else {
-        console.log(`[gamehost] stale session evicted: ${username} (${duplicate.socketId})`);
+        socket.disconnect(true);
+        console.log(`[gamehost] duplicate join rejected: ${username} (session ${stale} answered the probe)`);
+        return;
       }
+      leaveRoom(stale, instanceId);
+      // Tell the old session it lost the room. A dead socket never receives
+      // this; a frozen one (backgrounded tab, sleeping laptop) gets a clear
+      // signal the moment it wakes instead of silently talking to nobody.
+      const oldSocket = io.sockets.sockets.get(stale);
+      oldSocket?.emit("game:error", {
+        code: "duplicate_session",
+        role: "takenOver",
+        message: "This game was opened again with your account in another window. Only one window can play at a time.",
+      });
+      oldSocket?.disconnect(true);
+      console.log(
+        alive
+          ? `[gamehost] session taken over: ${username} (${stale} -> ${socket.id})`
+          : `[gamehost] dead session evicted: ${username} (${stale} did not answer the probe -> ${socket.id})`
+      );
     }
 
     // Leave any previous instance first (same pattern as the old socket server).
@@ -571,7 +632,6 @@ io.on("connection", (socket) => {
     const instance = resolvePlayerInstance(socket.id, p.instanceId);
     if (!instance) return;
     if (!instance.players.has(socket.id)) return;
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
     // v7.1 pass 12: BTS rooms consume the reports directly (they relay
     // players themselves); every other instance feeds the world worker.
     if (isBtsGameId(instance.gameId)) {
@@ -600,7 +660,6 @@ io.on("connection", (socket) => {
     if (!instance) return;
     if (!instance.players.has(socket.id)) return;
     if (!isBtsGameId(instance.gameId)) return;
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
     btsRooms.action(instance.id, socket.id, p);
   });
 
@@ -657,7 +716,6 @@ io.on("connection", (socket) => {
     const instance = resolvePlayerInstance(socket.id, p.instanceId);
     if (!instance) return;
     if (!instance.players.has(socket.id)) return;
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
     worldSims.input(instance.id, socket.id, p);
   });
 
@@ -668,7 +726,6 @@ io.on("connection", (socket) => {
   // (kill/heal/damage/teleport) hit the player who clicked, not everyone.
   socket.on("game:click", (payload: unknown) => {
     const p = asRecord(payload);
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
     const instance = resolvePlayerInstance(socket.id, p.instanceId);
     if (!instance) return;
     const partId = typeof p.partId === "string" ? p.partId : "";
@@ -684,7 +741,6 @@ io.on("connection", (socket) => {
     const p = asRecord(payload);
     const instance = resolvePlayerInstance(socket.id, p.instanceId);
     if (!instance || !instance.players.has(socket.id)) return;
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
     if (isBtsGameId(instance.gameId)) btsRooms.killSelf(instance.id, socket.id);
     else worldSims.killSelf(instance.id, socket.id);
   });
@@ -695,7 +751,6 @@ io.on("connection", (socket) => {
   // scripts (magic sword etc.) run with real world authority.
   socket.on("game:itemused", (payload: unknown) => {
     const p = asRecord(payload);
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
     const instance = resolvePlayerInstance(socket.id, p.instanceId);
     if (!instance) return;
     const itemName = typeof p.itemName === "string" ? p.itemName : "";
@@ -732,7 +787,6 @@ io.on("connection", (socket) => {
     if (!instance) return;
     const player = instance.players.get(socket.id);
     if (!player) return;
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
 
     // v1.1: with a live server-authoritative simulation this legacy
     // client-position report is IGNORED (the server owns the transform).
@@ -767,7 +821,6 @@ io.on("connection", (socket) => {
       console.log(`[gamehost] dropped chat from guest ${username}`);
       return;
     }
-    socket.data.lastSeen = Date.now(); // duplicate guard liveness
 
     const instance = resolvePlayerInstance(socket.id, p.instanceId);
     if (!instance) return;
@@ -796,38 +849,17 @@ io.on("connection", (socket) => {
     }
   });
 
-  // game:leave { instanceId }
+  // game:leave { instanceId } - the player left on purpose.
   socket.on("game:leave", (payload: unknown) => {
     const p = asRecord(payload);
     const instanceId = typeof p.instanceId === "string" ? p.instanceId : undefined;
-    const removed = manager.removePlayer(socket.id, instanceId);
-    if (!removed) return;
-    worldSims.playerLeft(removed.instance.id, socket.id, removed.player.username);
-    btsRooms.leave(removed.instance.id, socket.id);
-
-    const room = `instance:${removed.instance.id}`;
-    socket.leave(room);
-    io.to(room).emit("game:playerLeft", { socketId: socket.id, username: removed.player.username });
-    io.to(room).emit("game:players", manager.getPlayers(removed.instance));
-    console.log(
-      `[gamehost] ${removed.player.username} left instance ${removed.instance.id} (${removed.instance.players.size} remain)`
-    );
+    leaveRoom(socket.id, instanceId);
   });
 
-  // disconnect: remove from any instance
+  // disconnect (tab closed, network dropped, kicked): remove from any room.
   socket.on("disconnect", () => {
-    const removed = manager.removePlayer(socket.id);
     console.log(`[gamehost] disconnect ${socket.id} (${authName(socket)})`);
-    if (!removed) return;
-    worldSims.playerLeft(removed.instance.id, socket.id, removed.player.username);
-    btsRooms.leave(removed.instance.id, socket.id);
-    const room = `instance:${removed.instance.id}`;
-    socket.leave(room);
-    io.to(room).emit("game:playerLeft", { socketId: socket.id, username: removed.player.username });
-    io.to(room).emit("game:players", manager.getPlayers(removed.instance));
-    console.log(
-      `[gamehost] ${removed.player.username} removed from instance ${removed.instance.id} (${removed.instance.players.size} remain)`
-    );
+    leaveRoom(socket.id);
   });
 
   socket.on("error", (err) => {

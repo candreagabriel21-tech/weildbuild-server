@@ -23,11 +23,12 @@ import { internalSocialRouter } from "./routes/internal-social";
 import { bootstrapRouter } from "./routes/bootstrap";
 import { bridgeRouter, isBridgeConnected } from "../bridge/render-bridge";
 import { fastStoreStatus, shutdownFastStore } from "../bridge/fast-store";
-import { gzipResponses, bodyParseErrors } from "../shared/http";
+import { gzipResponses, bodyParseErrors, describeError } from "../shared/http";
 import { getEffectiveSettings } from "../db/settings";
 import { ensureDatabase } from "../db/ensure";
 import { prisma } from "../db/client";
 import { sweepStaleGuests } from "../db/users";
+import { roomRegistry, seedHostsFromDatabase } from "../db/room-registry";
 
 assertSecrets("main");
 
@@ -71,33 +72,21 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 function healthHandler(_req: express.Request, res: express.Response) {
-  // v1.4.2: include the host registry census, "hosts: { registered: 0 }"
-  // instantly explains "No game hosts are registered" join failures without
-  // opening a database console.
-  const base = () => ({
+  // The host census is an in-memory read (room-registry.ts), so /health is
+  // truly instant and never queues a database job behind user traffic.
+  // "hosts: { registered: 0 }" instantly explains "No game hosts are
+  // registered" join failures without opening a database console.
+  const f = fastStoreStatus();
+  res.json({
     status: "ok",
     service: "weildbuild-main",
     version: SERVER_VERSION,
     bridge: { connected: isBridgeConnected() },
-    fastStore: (() => { const f = fastStoreStatus(); return { pending: f.pending, degraded: f.degraded, diskOk: f.diskOk, enabled: f.enabled }; })(),
+    fastStore: { pending: f.pending, degraded: f.degraded, diskOk: f.diskOk, enabled: f.enabled },
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     timestamp: new Date().toISOString(),
+    hosts: roomRegistry.census(),
   });
-  withTimeout(
-    prisma.serverHost.groupBy({ by: ["status"], _count: { _all: true } }),
-    2500
-  )
-    .then((groups) => {
-      let online = 0, registered = 0;
-      for (const g of groups) {
-        registered += g._count._all;
-        if (g.status === "online") online += g._count._all;
-      }
-      res.json({ ...base(), hosts: { online, registered } });
-    })
-    .catch(() => {
-      res.json({ ...base(), hosts: { online: 0, registered: 0 } });
-    });
 }
 
  // - Version gate (roadmap 2.5, client checks on boot)
@@ -159,8 +148,9 @@ app.use("/internal", internalRouter);
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(bodyParseErrors);
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error("[API Error] unhandled:", err?.message || err);
-  if (!res.headersSent) res.status(500).json({ error: "An internal error occurred. Please try again later." });
+  const { status, message, code } = describeError(err);
+  console.error("[API Error] unhandled ->", status, code, err?.message || err);
+  if (!res.headersSent) res.status(status).json({ error: message, code });
 });
 
 const port = config.mainPort;
@@ -189,6 +179,20 @@ app.listen(port, () => {
   };
   setTimeout(sweepGuests, 30_000);
   setInterval(sweepGuests, 60 * 60 * 1000).unref();
+
+  // Seed the room registry with the LAST KNOWN host registrations once the
+  // laptop bridge is up (best-effort: a fresh Main would otherwise answer
+  // "no game servers" for the first join until every host has re-registered,
+  // which takes up to one heartbeat). Hosts themselves re-register within
+  // 15 s regardless, so this only shortens the cold window.
+  const seedHosts = (attemptsLeft = 60): void => {
+    if (!isBridgeConnected()) {
+      if (attemptsLeft > 1) setTimeout(() => seedHosts(attemptsLeft - 1), 2000);
+      return; // bridge never came up in ~2 min: hosts re-register on their own
+    }
+    void seedHostsFromDatabase();
+  };
+  setTimeout(() => seedHosts(), 1000);
 });
 
 // v1.3.0: on a graceful stop (Render redeploys send SIGTERM) give the

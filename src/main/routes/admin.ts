@@ -12,6 +12,7 @@ import { attachUser, requireAdmin, originOk } from "../middleware";
 import { uploadBackup, isB2Configured } from "../../b2/b2";
 import { getEffectiveSettings, saveSettings, EffectiveSettings } from "../../db/settings";
 import { listInstancesDetailed, sweepStale } from "../../db/instances";
+import { roomRegistry } from "../../db/room-registry";
 import { deleteUserSessions } from "../../db/sessions";
 
 export const adminRouter = Router();
@@ -87,8 +88,10 @@ const BACKUP_DUMPERS: Record<string, () => Promise<any[]>> = {
   sessions: () => prisma.session.findMany(),
   rateLimits: () => prisma.rateLimit.findMany(),
   transactionLogs: () => prisma.transactionLog.findMany(),
-  gameInstances: () => prisma.gameInstance.findMany(),
-  serverHosts: () => prisma.serverHost.findMany(),
+  // Rooms and hosts are in-memory (room-registry.ts); dump them from there
+  // so the backup never waits on the database for them.
+  gameInstances: () => Promise.resolve(roomRegistry.snapshotRooms()),
+  serverHosts: () => Promise.resolve(roomRegistry.snapshotHosts()),
   reports: () => prisma.report.findMany(),
 };
 
@@ -302,7 +305,7 @@ adminRouter.get("/overview", safeHandler(async (req, res) => {
       prisma.item.count(),
       prisma.session.count(),
       prisma.report.count({ where: { status: "open" } }),
-      prisma.serverHost.findMany({ orderBy: { priority: "asc" } }),
+      roomRegistry.listHosts().sort((a, b) => a.priority - b.priority),
       listInstancesDetailed(),
       prisma.game.findMany({ select: { id: true, name: true, creator: true, plays: true }, take: 200 }),
       getEffectiveSettings(),
@@ -585,14 +588,9 @@ adminRouter.post("/delete-user", safeHandler(async (req, res) => {
     });
   }
 
-  // Remove from live game instance player lists
-  const instances = await prisma.gameInstance.findMany({ where: { playerNames: { has: username } } });
-  for (const inst of instances) {
-    await prisma.gameInstance.update({
-      where: { id: inst.id },
-      data: { playerNames: inst.playerNames.filter((p) => p !== username) },
-    });
-  }
+  // Remove from live room rosters (in-memory registry; the host's next
+  // heartbeat confirms because the player's sessions were just deleted).
+  roomRegistry.removePlayerName(username);
 
   // Finally, the account itself
   await prisma.user.delete({ where: { username } });

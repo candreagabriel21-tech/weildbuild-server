@@ -23,17 +23,64 @@ export function validateBody<T>(schema: ZodType<T>, body: unknown, res: Response
 }
 
 /**
- * Wrap an async route handler with safe error handling.
- * NEVER exposes internal error details to the client.
+ * An error a route can throw to answer with a specific status + message.
+ * The message is shown to players verbatim, so write it for them.
+ */
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public code?: string) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** Turn any thrown value into { status, message, code } the client can act on. */
+export function describeError(e: unknown): { status: number; message: string; code: string } {
+  if (e instanceof ApiError) return { status: e.status, message: e.message, code: e.code ?? "api_error" };
+  const err = e as { message?: string; code?: string; name?: string } | null;
+  const message = String(err?.message ?? e ?? "Unknown error");
+  const prismaCode = typeof err?.code === "string" && /^P\d{4}$/.test(err.code) ? err.code : undefined;
+  if (prismaCode === "P2025") return { status: 404, message: "That record no longer exists.", code: "not_found" };
+  if (prismaCode === "P2002") return { status: 409, message: "That already exists.", code: "conflict" };
+  if (/bridge offline|laptop not connected/i.test(message)) {
+    return { status: 503, message: "The database is reconnecting right now. Please try again in a few seconds.", code: "database_offline" };
+  }
+  if (/timed out|timeout/i.test(message)) {
+    return { status: 504, message: "The database took too long to answer. Please try again.", code: "database_timeout" };
+  }
+  if (/bridge rejects unknown bucket/i.test(message)) return { status: 400, message: "Invalid storage request.", code: "bad_request" };
+  // Anything else: still say WHAT went wrong (first line only, bounded),
+  // so the player sees the real reason instead of a dead-end generic text.
+  return { status: 500, message: scrub(firstLine(message)) || "An internal error occurred.", code: "internal_error" };
+}
+
+/** Redact credential-looking fragments and any configured secret from a message. */
+function scrub(text: string): string {
+  let out = text.replace(/(\w+:\/\/[^:@/\s]+):([^@/\s]+)@/g, "$1:***@");
+  for (const name of ["INTERNAL_TOKEN", "AUTH_SECRET", "DATABASE_URL"]) {
+    const secret = process.env[name];
+    if (secret && secret.length >= 8) out = out.split(secret).join("***");
+  }
+  return out;
+}
+
+function firstLine(message: string): string {
+  return message.split("\n")[0].replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
+/**
+ * Wrap an async route handler with error handling that FAILS LOUD:
+ * the client always gets a status that matches the cause and the actual
+ * reason in plain words, never a blank "internal error" dead end.
  */
 export function safeHandler(fn: (req: Request, res: Response) => Promise<unknown>) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       await fn(req, res);
     } catch (e) {
-      console.error(`[API Error] ${req.method} ${req.baseUrl || ""}${req.path}:`, e instanceof Error ? e.stack || e.message : e);
+      const { status, message, code } = describeError(e);
+      console.error(`[API Error] ${req.method} ${req.baseUrl || ""}${req.path} -> ${status} ${code}:`, e instanceof Error ? e.stack || e.message : e);
       if (!res.headersSent) {
-        res.status(500).json({ error: "An internal error occurred. Please try again later." });
+        res.status(status).json({ error: message, code });
       }
     }
   };

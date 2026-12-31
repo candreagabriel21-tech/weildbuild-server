@@ -3,6 +3,7 @@ import { isGuestName, cleanText } from "../shared/safety";
 import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./client";
+import { roomRegistry } from "./room-registry";
 import { sanitizeString } from "./users";
 
 // ITEMS
@@ -357,11 +358,13 @@ export async function incrementGamePlays(gameId: string) {
   } catch {}
 }
 
-// v1.4: delete a game + everything hanging off it. Instances have no FK to
-// Game (host-managed ids), so clear them explicitly, then remove the game.
+// v1.4: delete a game + everything hanging off it. Rooms live in the
+// in-memory registry (room-registry.ts), so forgetting them is instant and
+// can never make the game delete fail. A host still running one of those
+// rooms closes it on its own when it empties.
 export async function deleteGameRecord(gameId: string) {
   try {
-    await prisma.gameInstance.deleteMany({ where: { gameId } });
+    roomRegistry.forgetRoomsOfGame(gameId);
     await prisma.game.delete({ where: { id: gameId } });
     return true;
   } catch (e: any) {
