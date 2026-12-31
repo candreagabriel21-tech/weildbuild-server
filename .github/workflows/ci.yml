@@ -1,42 +1,30 @@
-name: CI
-
-# Runs scripts/ci.sh on every push and pull request: install, build
-# (prisma generate + tsc + bundles), the unit suites, then the smoke
-# test and the bridge test on fresh local stacks. The same script runs
-# on a developer machine.
-
+name: ci
 on:
   push:
+    branches: [main]
   pull_request:
-
 jobs:
-  ci:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Build and test
-        run: bash scripts/ci.sh
-
-  windows:
-    # The laptop bridge runs on Windows. This job reproduces the
-    # 2026-12-30 outage there (a stale Prisma client after a files-only
-    # update) and proves the bridge's boot regenerates the client.
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: bash scripts/ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: bridge-log, path: bridge-log.txt, if-no-files-found: ignore }
+  windows-bridge:
+    # The Laptop Bridge runs on real Windows machines: make sure its modules load and the updater logic passes there too.
     runs-on: windows-latest
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Stale-client upgrade test (the laptop scenario)
-        shell: bash
-        run: |
-          npm ci --no-audit --no-fund
-          npx prisma generate
-          node scripts/test-bridge-upgrade.mjs
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: node --check laptop-bridge.mjs
+      - run: node --check bridge-updater.mjs
+      - run: node --check bridge/laptop/main.mjs
+      - run: node --check bridge/laptop/backup.mjs
+      - run: node scripts/updater-test.mjs .

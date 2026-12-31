@@ -1,164 +1,84 @@
-# WeildBuild Server
+# WeildBuild Server — 1.0.0 Alpha
 
-> **Version 1.2.3: fast logins, compressed worlds, self-updating bridge.**
->
-> The database lives on your laptop and Render relays every query to
-> it. That relay used to make each database call a round trip
-> (100-500 ms each on a home connection) and the login flow needed
-> ten of them in a row. This version changes three things:
->
-> 1. **Fast store on Render** (`src/bridge/fast-store.ts`). The hot
->    tables (users, sessions, rate limits, games + worlds,
->    notifications, items, settings) are kept in Render's memory. A
->    write is applied in memory and fsync'ed to Render's local disk,
->    the user gets the answer at once, and the write is then copied
->    to the laptop inside ONE Postgres transaction, read back and
->    compared field by field before the journal entry is dropped.
->    Reads never wait for the laptop; a query the fast store cannot
->    answer exactly first waits for the journal to drain, then runs
->    on the laptop, so the laptop never answers from stale data.
->    Measured: **login 10 to 0 laptop round trips, register 8 to 0,
->    page load 8 to 0** (the only remaining laptop jobs are the
->    background flushes). Set `WB_FASTSTORE=0` to switch it off.
-> 2. **Compression.** Game worlds are stored as `WBGZ1` + sha256 +
->    gzip instead of plain JSON (a 2.26 MB world becomes 63 KB,
->    **35x smaller**, checksum verified on every read). API responses
->    and the transport between Render and the laptop are gzipped (the
->    same world downloads as 91 KB). Old plain-JSON and old encrypted
->    worlds keep working and are converted one game at a time at boot,
->    each copy verified before the previous one is removed.
->    `UNPACK-WORLDS` in `db.bat` converts them back if you ever need to
->    run an older server version.
-> 3. **Bridge auto-update** (`bridge-updater.mjs`). The laptop bridge
->    checks this repository at start-up and every 6 hours, adds
->    missing files, replaces changed ones and removes files it
->    installed that are gone from the repo (keeping a backup). Every
->    download is checked against the sha256 in
->    `bridge-manifest.json` BEFORE anything is touched, and
->    `.env`, the database, uploaded files, logs and `node_modules`
->    are never modified.
->
-> The laptop bridge also starts faster (no 5-60 s `prisma db push`
-> when the schema has not changed), stops cleanly (`stop.bat`), and
-> recovers from an unclean stop without a restart loop.
-
-The platform backend for **WeildBuild**, a 3D game creation platform (think Roblox Studio): a REST API, a realtime server and game hosts, deployed on Render's free tier, with the database and file storage on your own laptop behind a pull bridge.
+The platform backend for **WeildBuild**, a 3D game creation platform. ONE process serves the
+HTTP API, the realtime socket (presence, social pushes, game rooms) and the Laptop Bridge
+endpoints. The database and the files live on your own computer behind the bridge.
 
 ```
 weildbuild-server/
   src/
-    main/              MAIN SERVER (REST API, the brain); the only service
-                       that talks to the database
-    realtime/          REALTIME SERVER (Socket.IO): presence, friend pushes
-    gamehost/          GAME HOST: runs the mini servers (rooms)
-    db/                Prisma data layer
-    bridge/            render-bridge.ts  the Render end of the relay
-                       fast-store.ts    the journaled in-memory copy
-                       transport.ts     shared JSON transport
-    shared/            config, JWT, constants, world-store.ts (WBGZ1)
-    b2/                storage shim (files go to the laptop)
-    engine/            game engine bundle used by the game host
-  prisma/              schema.prisma (the laptop runs `prisma db push`)
-  laptop-bridge.mjs    the laptop worker (Postgres + files + poll loop)
-  bridge-updater.mjs  keeps the laptop in sync with this repo
-  bridge-manifest.json  file list + sha256 for the updater
-                       (rebuild: npm run build:bridge-manifest)
-  install.bat / start.bat / stop.bat / db.bat / update-bridge.bat
-  scripts/             local stack, stack control, manifest builder, tests
-  tests/               password compat, world format, netcode tests
-  smoke-test.mjs       34 end-to-end checks against a running stack
-  render.yaml          Render blueprint (see the header comment!)
-  DEPLOY.md            click-by-click deployment guide
+    main.ts                 composition root (builds everything, starts listening)
+    core/                   config, logger, typed errors, event bus, http helpers, rate limits, locks, auth
+    db/                     schema.sql (same tables as before), migrations, cache, repositories (one per table)
+    bridge/                 the Render side of the Laptop Bridge: queue, transport, routes, storage
+    features/               ONE FILE PER FEATURE: auth, users, friends, games, items, notifications,
+                            bootstrap, storage, instances, admin, reports, votes
+      gamehost/rooms.ts     game rooms (in memory only, never in the database)
+      realtime/socket.ts    Socket.IO: presence, pushes, rooms
+    services.ts             the service container handed to every feature
+  bridge/laptop/            the COMPUTER side of the bridge (plain JavaScript, no build step)
+  laptop-bridge.mjs         supervisor that keeps the bridge worker alive (start.bat runs this)
+  bridge-updater.mjs        keeps the computer's files in sync with this repository
+  tests/unit, tests/e2e     unit tests, end-to-end on a real Postgres, bridge end-to-end with the real worker
+  scripts/                 ci.sh, smoke.mjs, local.mjs, restore-backup.mjs, build-bridge-manifest.mjs
+  db.bat / db-console.mjs   SQL console on the computer
+  render.yaml               Render blueprint (one service, deployed twice: staging + production)
 ```
 
-## The three services
-
-| Service | Port | Purpose |
-|---|---|---|
-| **Main Server** | 8000 | Accounts (scrypt + JWT tickets), profiles, friends, games CRUD, items, notifications, version gate, storage proxy, instance placement. Talks to the database through the bridge proxy (`prisma.*` calls go to the laptop). |
-| **Realtime** | 3003 | Socket.IO: presence, friend request/accept push, invite push, lobby relay |
-| **Game Host** | 3004 | Runs N mini-server instances per host (one room of <= 10 players each, disposed 20 s after the last player leaves). |
-
-> **Keep-alive:** the laptop's long-poll keeps Render awake while the laptop is on. A free UptimeRobot monitor on `/health` covers the realtime and game host services (DEPLOY.md section 4).
-
-### How the database path works
-
-```
-client --HTTPS--> Render main --> prisma proxy
-                     |
-                     | fast store can answer?  yes: memory (0 round trips)
-                     |                         no:  wait for the journal, then ask the laptop
-                     v
-                  journal on Render's disk (fsync) --> flush: db.tx (one transaction)
-                                                        --> read-back + field/sha256 verify
-                                                            --> journal entry removed
-                     ^
-                     |
-     laptop polls /__bridge/poll (outbound HTTPS, gzipped) and runs the jobs
-                     |
-                     v
-       embedded Postgres (pgdata/) + files (wb-storage/) on the laptop
-```
-
-Safety rules: writes are only acknowledged while the laptop is connected (offline = the same error as before, nothing is "saved" only on Render); if Render's disk is full or read-only the fast store switches itself off and every call takes the old direct path; a query that could see stale rows waits for the journal first. `/health` and `/__bridge/status` report `fastStore.pending` (writes acknowledged but not yet verified on the laptop, normally 0 within a second).
-
-## Local development
+## Run it locally
 
 ```bash
 npm install
-npm run local        # builds, starts main + the laptop bridge (embedded
-                     # Postgres in .local-test/) + realtime + game host
-node smoke-test.mjs  # 34 end-to-end checks (in another terminal)
+npm run local          # embedded Postgres + the server on http://localhost:8000 (direct mode)
+node scripts/smoke.mjs # 7 checks against the running server
 ```
 
-Other checks that need no running stack:
+## Test it
 
 ```bash
-npm run test:compat        # password hashing compatibility
-npm run test:world-store   # compressed world format (pack, unpack, damage)
-npm run test:updater       # bridge auto-update logic against a fake repo
-npm run build:bridge-manifest   # after changing files that live on the laptop
+npm run typecheck      # strict TypeScript over the whole server
+npm test               # unit tests (node:test)
+npm run test:e2e       # boots a real Postgres + the server; drives HTTP and Socket.IO end to end
+npm run test:bridge    # the server in bridge mode + the REAL laptop worker with its own Postgres
+npm run ci             # all of the above + the build (what GitHub Actions runs)
 ```
 
-Everything GitHub runs on every push, in one go (the unit suites, then the
-smoke test and the bridge test, each on its own fresh stack):
+## Deploy
 
-```bash
-npm run ci
-```
+Read **[DEPLOY.md](./DEPLOY.md)**. Short version: push to `main` deploys the **staging**
+service; promote to **production** by hand from GitHub Actions once the smoke test passes.
 
-With the stack running: `node scripts/bridge-e2e-test.mjs` measures the laptop round trips per request and checks the journal, compression, migration and restart recovery against the real database.
+## Design rules (what makes this version different)
 
-## Deploying
+1. **Rooms never touch the database.** Joining or leaving a game cannot hide games or block reads.
+2. **Every social change is pushed by the server** to every open socket of both users — unfriend, decline, cancel and block are instant for the other person.
+3. **Writes are acknowledged only after the computer confirmed them.** No replay journal; a failed write returns a clear error and changes nothing.
+4. **Errors are typed** (`code` + HTTP status) and nothing is swallowed silently; the client shows them at once.
+5. **One feature = one file**, features never import each other to cause side effects (they publish events), and every module is covered by tests.
+6. **The database schema is the previous one.** Existing accounts and worlds keep working; `pg` replaces Prisma, so there is no client to generate and nothing to go stale.
 
-Read **[DEPLOY.md](./DEPLOY.md)**. Short version: every service is one Render web service from this repo; the laptop runs `install.bat` once and keeps the bridge running.
+## Environment variables
 
-Optional environment variables (all have safe defaults):
-
-| Variable | Default | Meaning |
+| Variable | Required | Meaning |
 |---|---|---|
-| `WB_FASTSTORE` | `1` | `0` disables the fast store (every call goes straight to the laptop) |
-| `WB_FASTSTORE_DIR` | `<temp>/wb-faststore` | where the journal lives on Render (ephemeral disk) |
-| `WB_FASTSTORE_VIEW_MB` | `96` | memory budget for the cached rows |
-| `WB_SKIP_WORLD_MIGRATION` | unset | `1` postpones converting old plain worlds to compressed storage |
-| `BRIDGE_UPDATE_CHECK` | `1` | laptop: `0` disables the auto-updater |
-| `BRIDGE_UPDATE_REPO` / `BRIDGE_UPDATE_REF` | this repo / `main` | where the updater looks |
-| `BRIDGE_UPDATE_INTERVAL_HOURS` | `6` | `0` = only at start-up |
-| `BRIDGE_UPDATE_APPLY` | `1` | `0` = report available updates without installing them |
+| `AUTH_SECRET` | yes | signs session tickets (32+ characters). Same on staging/prod pairs is fine; different is safer. |
+| `USE_BRIDGE` | on Render | `1` = the database is on a computer behind the Laptop Bridge |
+| `INTERNAL_TOKEN` | with bridge | shared secret between this server and the computer |
+| `WB_ENV` | recommended | `staging` or `production` (shown in `/health` and `/version`) |
+| `DATABASE_URL` | without bridge | direct Postgres connection (local development) |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | once | creates the first top admin if missing (never overwrites) |
+| `ALLOWED_ORIGINS` | no | extra allowed origins (localhost, *.vercel.app and *.onrender.com are always allowed) |
+| `BRIDGE_POLL_HOLD_MS`, `BRIDGE_CONNECTED_WINDOW_MS` | no | bridge timing (defaults 25 s / 60 s) |
+| `LOG_LEVEL` | no | `debug`, `info` (default), `warn`, `error` |
 
-## API surface (v1)
+## API (all JSON; errors are `{ error, code }`)
 
-All routes are mounted under `/api/*`. Tickets go in the `X-Session-Token` header. JSON responses are gzipped for clients that accept it; request bodies may be sent with `Content-Encoding: gzip`.
-
-- `POST /api/auth`, `action: register | login | guest | changePassword | logout`
-- `GET /api/bootstrap`, version gate + user + games + items + notifications in one call
-- `GET/PUT /api/users`, search, profiles, self-update
-- `GET/POST /api/friends`, requests, accept/decline, block
-- `GET/POST/PUT/DELETE /api/games`, publish, update, list (the world is `studioState`)
-- `GET/POST /api/items`, catalog + race-safe purchase
-- `GET/POST /api/notifications`
-- `POST /api/reports`
-- `GET /api/storage/download`, asset proxy
-- `GET /api/instances` + `POST /api/instances/join`, live servers + placement
-- `GET /version`, `GET /health`
-- `/__bridge/poll|result|status|view/reset`, the laptop relay (token protected except `status`)
+- `POST /api/auth` `{ action: register | login | guest | logout | changePassword, ... }` · `GET /api/auth`
+- `GET /api/bootstrap` — version gate + user + games + items + inbox in one call
+- `GET/PUT /api/users` · `GET/POST /api/friends` · `GET/POST/PUT/DELETE /api/games`
+- `GET /api/items`, `POST /api/items` · `GET/POST /api/notifications` · `GET/POST /api/votes`
+- `POST /api/instances/join`, `GET /api/instances` · `GET /api/storage/download` · `POST /api/reports`
+- `/api/admin/*` (admin): users, reports, status, moderate, delete-user, announce, backup, settings
+- `GET /health`, `GET /version` · `/__bridge/poll|result|status|view/reset` (computer only)
+- Socket.IO events: `ready`, `presence`, `social:update`, `game:invite`, `notification:new`, `announcement:new`,
+  `moderation:warning|banned`, `auth:revoked`, `room:join|joined|leave|left|playerJoined|playerLeft|playerState|parts|op|chat|authority|closed|error`

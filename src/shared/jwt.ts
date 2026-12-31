@@ -1,57 +1,65 @@
-// WeildBuild Shared, JWT session tickets
-// Login returns a signed JWT (the "ticket"). Main Server verifies
-// the signature AND the session row (so logout/password-change
-// revoke it). Realtime + Game Hosts verify the signature locally
-// with the shared AUTH_SECRET, no round-trip to Main needed.
+// WeildBuild server, session tickets (JWT, HMAC-SHA-256).
+// A ticket proves the username; the sessions table (checked separately) proves it was not
+// revoked. Guests have no row, so their ticket is short-lived and self-contained.
 
 import { SignJWT, jwtVerify } from "jose";
-import { randomUUID } from "crypto";
-import { config } from "./config";
-import { SESSION_LIFETIME_SECONDS, GUEST_SESSION_SECONDS } from "./constants";
+import { loadConfig } from "../core/config";
+import { errors } from "../core/errors";
 import { isGuestName } from "./safety";
 
-function getSecretKey(): Uint8Array {
-  if (!config.authSecret) {
-    throw new Error("AUTH_SECRET is not set, refusing to sign/verify tokens");
-  }
-  return new TextEncoder().encode(config.authSecret);
-}
+export const SESSION_TEN_YEARS_S = 10 * 365 * 24 * 3600;
+export const GUEST_SESSION_S = 24 * 3600;
 
-/**
- * Sign a session ticket for a user.
- * v1.3.2: every ticket now carries a unique `jti` (JWT ID). Before this,
- * two logins for the same user within the same second produced IDENTICAL
- * tokens (same sub/iat/exp → same signature), which crashed session creation
- * with a unique-constraint error (HTTP 500). Register auto-logs-in, so
- * "create an account, then immediately sign in" hit this in the wild.
- */
-export async function signSessionToken(username: string): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  return new SignJWT({ sub: username, jti: randomUUID() })
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt(now)
-    .setExpirationTime(now + (isGuestName(username) ? GUEST_SESSION_SECONDS : SESSION_LIFETIME_SECONDS))
-    .sign(getSecretKey());
+function key(): Uint8Array {
+  return new TextEncoder().encode(loadConfig().authSecret);
 }
 
 export interface TicketPayload {
   username: string;
-  expiresAt: number; // epoch seconds
+  /** Guests carry a random number so the name cannot be minted by anyone else. */
+  guest: boolean;
+  issuedAt: number;
+  expiresAt: number;
+  jti: string;
 }
 
-/**
- * Verify a ticket's signature and expiry.
- * Returns the payload, or null if the ticket is invalid/expired.
- * NOTE: this does NOT check revocation (session row), Main Server
- * does that on top via db.verifySessionRow().
- */
+export async function signSessionToken(username: string): Promise<string> {
+  const guest = isGuestName(username);
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = now + (guest ? GUEST_SESSION_S : SESSION_TEN_YEARS_S);
+  return new SignJWT({ guest, jti: cryptoRandom() })
+    .setSubject(username)
+    .setIssuedAt(now)
+    .setExpirationTime(expiresAt)
+    .setProtectedHeader({ alg: "HS256" })
+    .sign(key());
+}
+
 export async function verifyTicket(token: string): Promise<TicketPayload | null> {
-  if (!token) return null;
+  if (typeof token !== "string" || token.length < 20 || token.length > 2000) return null;
   try {
-    const { payload } = await jwtVerify(token, getSecretKey(), { algorithms: ["HS256"] });
-    if (!payload.sub || typeof payload.exp !== "number") return null;
-    return { username: payload.sub, expiresAt: payload.exp };
+    const { payload } = await jwtVerify(token, key(), { algorithms: ["HS256"] });
+    const username = payload.sub;
+    if (!username) return null;
+    return {
+      username,
+      guest: payload.guest === true,
+      issuedAt: typeof payload.iat === "number" ? payload.iat : 0,
+      expiresAt: typeof payload.exp === "number" ? payload.exp : 0,
+      jti: typeof payload.jti === "string" ? payload.jti : "",
+    };
   } catch {
     return null;
+  }
+}
+
+function cryptoRandom(): string {
+  return require("crypto").randomBytes(12).toString("hex");
+}
+
+/** Reject a username that could not have come from a verified ticket (defence in depth). */
+export function assertTicketUsername(username: string): void {
+  if (!username || username.includes("..") || username.includes("/") || username.includes("\\") || username.includes("\0")) {
+    throw errors.unauthorized("Invalid session ticket.");
   }
 }
