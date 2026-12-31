@@ -1,86 +1,71 @@
-// WeildBuild server, text and name safety.
-// Every string that comes from a client passes through one of these before it is stored or
-// shown to another user. Output is plain text: tags, event handlers and script URLs are removed.
+// Child-safety helpers shared by the Main, Realtime and Game Host servers.
 
-import { errors } from "../core/errors";
-
-export const RESERVED_USERNAMES = new Set(["admin", "administrator", "weildbuild", "server", "system", "moderator", "guest", "root", "staff", "weildbuild_team", "null", "undefined"]);
-
-const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
-const GUEST_RE = /^Guest-\d{4,10}$/;
-
-export function validateUsername(username: string): void {
-  if (typeof username !== "string" || !USERNAME_RE.test(username)) {
-    throw errors.badRequest("Username must be 3-20 characters: letters, numbers or underscores.", "invalid_username");
-  }
-  if (isReservedName(username)) throw errors.badRequest("That username is reserved.", "reserved_username");
+export const GUEST_NAME = /^Guest-\d{4,10}$/;
+export function isGuestName(name: unknown): boolean {
+  return typeof name === "string" && GUEST_NAME.test(name);
 }
 
-export function isReservedName(username: string): boolean {
-  return RESERVED_USERNAMES.has(username.toLowerCase());
+const EMAIL = /[\w.+-]+\s*@\s*[\w-]+(\.[\w-]+)+/g;
+const LINK = /\b(?:https?:\/\/|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|gg|io|me|app|xyz|ru|uk|co|tv|ly)\b(?:\/\S*)?/gi;
+const PHONE = /\+?\d(?:[\s().-]?\d){8,}/g;
+
+/** Hide links, e-mail addresses and phone numbers in text other players read.
+ *  This is NOT a swear-word filter. */
+export function cleanText(text: string): string {
+  return text.replace(EMAIL, "[hidden]").replace(LINK, "[hidden]").replace(PHONE, "[hidden]");
 }
 
-export function isGuestName(username: unknown): boolean {
-  return typeof username === "string" && GUEST_RE.test(username);
+const RESERVED = /^(weildbuild.*|admin|administrator|moderator|mod|system|staff|owner|support|guest.*)$/i;
+export function isReservedName(name: string): boolean {
+  return RESERVED.test(name);
 }
 
-/** Remove HTML tags, javascript: URLs and on* event attributes; cap the length. */
-export function sanitizeString(input: unknown, maxLength = 200): string {
-  if (typeof input !== "string") return "";
-  return input
-    .replace(/<[^>]*>/g, "")
-    .replace(/javascript:/gi, "")
-    .replace(/\bon\w+\s*=/gi, "")
-    .slice(0, maxLength);
+/** Simple per-key flood limiter for socket events. */
+export function floodLimiter(max: number, windowMs: number) {
+  const hits = new Map<string, number[]>();
+  return (key: string): boolean => {
+    const now = Date.now();
+    const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
+    if (recent.length >= max) return false;
+    recent.push(now);
+    hits.set(key, recent);
+    if (hits.size > 10_000) hits.clear();
+    return true;
+  };
 }
 
-/** Trim, collapse whitespace, strip control characters and sanitise. Empty result → "". */
-export function cleanText(input: unknown, maxLength = 500): string {
-  if (typeof input !== "string") return "";
-  return sanitizeString(input.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim(), maxLength);
-}
-
-/** True when a value is small enough JSON to store in a profile field. */
-export function smallJson(value: unknown, maxBytes = 16_000): boolean {
+/** Is a client-supplied JSON value small enough to store or relay? */
+export function smallJson(value: unknown, maxChars = 4000): boolean {
   try {
-    return JSON.stringify(value).length <= maxBytes;
+    return (JSON.stringify(value) || "").length <= maxChars;
   } catch {
     return false;
   }
 }
 
-/** Hex colour (#rgb or #rrggbb) or undefined. */
-export function safeColor(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? value.toLowerCase() : undefined;
-}
-
-/** Flood limiter for socket traffic: allows `max` calls per `windowMs` per key. */
-export function floodLimiter(max: number, windowMs: number): (key: string) => boolean {
-  const hits = new Map<string, number[]>();
-  return (key: string) => {
-    const now = Date.now();
-    const list = (hits.get(key) || []).filter((t) => now - t < windowMs);
-    if (list.length >= max) {
-      hits.set(key, list);
-      return false;
-    }
-    list.push(now);
-    hits.set(key, list);
-    if (hits.size > 5000) hits.clear();
-    return true;
+/** What one player may see about ANOTHER player. Private lists stay empty
+ *  (not missing) so existing clients keep working. */
+export function publicProfile(user: any, viewer?: string | null): any {
+  const hidden = user.profile_visible === false;
+  const incoming = viewer && (user.friend_requests || []).includes(viewer) ? [viewer] : [];
+  return {
+    username: user.username,
+    user_key: user.user_key,
+    user_id: user.user_id,
+    avatar: user.avatar,
+    admin_role: user.admin_role,
+    is_guest: user.is_guest,
+    profile_visible: !hidden,
+    description: hidden ? "" : user.description,
+    created: hidden ? "" : user.created,
+    last_login: hidden ? "" : user.last_login,
+    items_owned: hidden ? [] : user.items_owned,
+    friends: hidden ? [] : user.friends,
+    friend_requests: incoming,
+    sent_requests: [],
+    blocked_users: [],
+    notifications: [],
+    inventory: [],
+    messages: {},
   };
-}
-
-/** Validate a URL if present; returns undefined for empty input. Only http(s) is accepted. */
-export function safeHttpUrl(value: unknown, maxLength = 300): string | undefined {
-  if (typeof value !== "string" || value.length === 0) return undefined;
-  let u: URL;
-  try {
-    u = new URL(value);
-  } catch {
-    return undefined;
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return undefined;
-  return u.toString().slice(0, maxLength);
 }

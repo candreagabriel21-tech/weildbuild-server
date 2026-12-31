@@ -108,7 +108,7 @@ try {
   Step "2/4  Dependencies (npm install)"
   Push-Location $ServerRepoDir
   try {
-      if (Test-Path (Join-Path $ServerRepoDir "node_modules\pg\package.json")) {
+      if (Test-Path (Join-Path $ServerRepoDir "node_modules\.prisma\client\index.js")) {
           Ok "dependencies already installed (node_modules present)"
       } else {
           Write-Host "  npm install (a few minutes the first time)..."

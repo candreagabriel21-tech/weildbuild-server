@@ -61,11 +61,11 @@ try {
   check("pgdata protected", isProtected("pgdata/PG_VERSION"));
   check("node_modules protected", isProtected("node_modules/x/y.js"));
   check("logs protected", isProtected("bridge-log.txt"));
-  check("normal file allowed", !isProtected("laptop-bridge.mjs") && !isProtected("db/schema.sql"));
+  check("normal file allowed", !isProtected("laptop-bridge.mjs") && !isProtected("prisma/schema.prisma"));
 
   console.log("== first run: everything is added ==");
   write(repo, "laptop-bridge.mjs", "v1");
-  write(repo, "db/schema.sql", "model A {}\n");
+  write(repo, "prisma/schema.prisma", "model A {}\n");
   write(repo, "package.json", "{\"a\":1}");
   write(laptop, ".env", "SECRET=1\n");
   write(laptop, "my-notes.txt", "keep me\n");
@@ -73,7 +73,7 @@ try {
   buildManifest({ remove: ["bridge-supervisor.mjs"] });
   let r = await run();
   check("reports applied", !r.error && /3 new/.test(r.summary), JSON.stringify(r));
-  check("files added", read(laptop, "laptop-bridge.mjs") === "v1" && read(laptop, "db/schema.sql") === "model A {}\n");
+  check("files added", read(laptop, "laptop-bridge.mjs") === "v1" && read(laptop, "prisma/schema.prisma") === "model A {}\n");
   check(".env untouched", read(laptop, ".env") === "SECRET=1\n");
   check("unmanaged file untouched", read(laptop, "my-notes.txt") === "keep me\n");
   check("legacy file from the remove list is gone", !fs.existsSync(path.join(laptop, "bridge-supervisor.mjs")));

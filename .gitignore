@@ -1,13 +1,46 @@
 node_modules/
 dist/
+build/
+.cache/
+*.tsbuildinfo
+
+# --- Secrets / local config (written by install.bat, never commit) ---
 .env
+.env.*
+!.env.example
+
+# --- Bridge runtime (laptop-only, never commit these) ---
 pgdata/
 wb-storage/
-.local-test/
+bridge.lock
+supervisor.lock
+stop-now.flag
 bridge-log.txt
 bridge-log.old.txt
-stop-now.flag
+install-log.txt
+pid.txt
+tmp-import-test.mjs
+
+# --- Bridge auto-update state (laptop-only) ---
 .bridge-managed.json
 .bridge-backups/
 .bridge-update-staging/
+.bridge-restarts
+
+# --- OS junk ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Editor scratch ---
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# --- General logs ---
 *.log
+
+# --- Local test run (npm run local) ---
+.local-test/
