@@ -36,8 +36,21 @@ import { toTransportSafe, reviveTransport } from "./transport";
 import { initFastStore, fastStoreHandle, fastStoreStatus, flushAll as fastStoreFlush, resetView, warmUp as fastStoreWarmUp, type FsOp } from "./fast-store";
 
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || "";
-// A slow storage.put (a multi-MB world on a cold laptop disk) needs room.
-const JOB_TIMEOUT_MS = parseInt(process.env.BRIDGE_JOB_TIMEOUT_MS || "60000", 10);
+// v2.0: the job timeout depends on what the job is. A plain query that the
+// laptop does not answer within DB_TIMEOUT_MS is reported (504 "the
+// database took too long") instead of holding the page for a minute.
+// Flush transactions (db.tx) can carry multi-MB worlds and run in the
+// background, storage jobs travel a home connection: both keep a minute+.
+const DB_TIMEOUT_MS = parseInt(process.env.BRIDGE_DB_TIMEOUT_MS || "20000", 10);
+const RAW_TIMEOUT_MS = parseInt(process.env.BRIDGE_RAW_TIMEOUT_MS || "30000", 10);
+const STORE_TIMEOUT_MS = parseInt(process.env.BRIDGE_JOB_TIMEOUT_MS || "60000", 10);
+const TX_TIMEOUT_MS = parseInt(process.env.BRIDGE_TX_TIMEOUT_MS || "120000", 10);
+function timeoutFor(job: BridgeJob): number {
+  if (job.type === "db.tx") return TX_TIMEOUT_MS;
+  if (job.type === "db" && job.model === "$") return RAW_TIMEOUT_MS;
+  if (job.type === "db") return DB_TIMEOUT_MS;
+  return STORE_TIMEOUT_MS;
+}
 // How long an empty long-poll is held open. It must stay WELL under the
 // laptop's own poll timeout (40 s, laptop-bridge.mjs): with both at 30 s the
 // laptop gave up first on every idle poll ("poll error ... aborted due to
@@ -110,7 +123,7 @@ function requeue(job: BridgeJob, entry: PendingEntry): void {
   entry.inQueue = true;
   queue.unshift(job);
   clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => onJobTimeout(job, entry), JOB_TIMEOUT_MS);
+  entry.timer = setTimeout(() => onJobTimeout(job, entry), timeoutFor(job));
   wakeWaiter();
 }
 
@@ -172,7 +185,7 @@ export function enqueueBridgeJob(job: Omit<BridgeJob, "jobId">): Promise<unknown
   return new Promise((resolve, reject) => {
     const queued = { ...job, jobId } as BridgeJob;
     const entry: PendingEntry = { resolve, reject, timer: null as unknown as NodeJS.Timeout, acked: false, sent: 0, inQueue: true };
-    entry.timer = setTimeout(() => onJobTimeout(queued, entry), JOB_TIMEOUT_MS);
+    entry.timer = setTimeout(() => onJobTimeout(queued, entry), timeoutFor(queued));
     pending.set(jobId, entry);
     queue.push(queued);
     wakeWaiter(); // a waiting poll takes the job right away

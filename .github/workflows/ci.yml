@@ -23,11 +23,11 @@ jobs:
         run: bash scripts/ci.sh
 
   windows:
-    # The laptop bridge runs on Windows. This job reproduces the
-    # 2026-12-30 outage there (a stale Prisma client after a files-only
-    # update) and proves the bridge's boot regenerates the client.
+    # The laptop bridge runs on Windows. This job is the "online Windows
+    # machine" every bridge change has to pass: the real embedded Windows
+    # Postgres, the real .bat files and their PowerShell one-liners.
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,3 +40,9 @@ jobs:
           npm ci --no-audit --no-fund
           npx prisma generate
           node scripts/test-bridge-upgrade.mjs
+      - name: Bridge chaos test (hostile jobs, garbage answers, takeover, dead Postgres, stop flag)
+        shell: bash
+        run: node scripts/bridge-chaos-test.mjs
+      - name: The real start.bat / stop.bat (start, stop, start twice = takeover)
+        shell: bash
+        run: node scripts/bridge-bat-test.mjs

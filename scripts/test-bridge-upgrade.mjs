@@ -68,7 +68,9 @@ try {
   process.env.RENDER_URL = "http://127.0.0.1:9"; // the unref'd status timer fails harmlessly
   process.env.INTERNAL_TOKEN = "upgrade-test";   // the bridge refuses to import without these
   const bridge = await import(pathToFileURL(path.join(root, "laptop-bridge.mjs")).href);
-  bridge.ensurePrismaClient();
+  // Bridge 2.0: the boot helper is async (it regenerates with a timeout and
+  // reports instead of exiting), so the test waits for it like the bridge does.
+  await bridge.ensurePrismaClient();
 
   // 4. The same write must now pass client validation.
   console.log("== the same letter write after the fix ==");

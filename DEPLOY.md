@@ -160,20 +160,35 @@ curl https://<your-main>.onrender.com/health         -> "hosts": { "online": 1+,
 ## 3. The laptop (once)
 
 The bridge files ship with this repository (`laptop-bridge.mjs`,
-`install.bat`, `start.bat`, `stop.bat`, `db.bat`, `update-bridge.bat`).
+`install.bat`, `start.bat`, `stop.bat`, `db.bat`, `update-bridge.bat`,
+`rollback-bridge.bat`).
 
 1. Put the repository on the laptop (clone it, or unzip a release into a
    folder) and open that folder.
 2. Double-click `install.bat`. It installs Node.js if missing, runs
    `npm install` (that also fetches the embedded Postgres binaries), writes
-   `.env` (it asks for the `INTERNAL_TOKEN`), creates a logon auto-start task
-   and starts the bridge hidden.
-3. Open **http://localhost:7878**. Every dot should be green.
-4. `start.bat` shows the bridge in a window with the live log; `stop.bat`
+   `.env` (it asks for the `INTERNAL_TOKEN`), **removes the old logon
+   auto-start task** (nothing starts at logon any more) and starts the
+   bridge in a visible window.
+3. Open **http://localhost:7878**. Every dot should be green. The page also
+   lists every problem the bridge has shouted (red `!!` lines; the bridge
+   keeps working through them).
+4. `start.bat` starts the bridge in a window with the live log - the ONLY
+   way it runs. Starting it while an older bridge is still running (hung,
+   hidden, from any folder) is fine: the new one stops the old one and
+   takes over, it never says "another process is running". `stop.bat`
    stops it cleanly; `db.bat` opens a SQL console (`RESET` wipes the test
-   database, `UNPACK-WORLDS` converts compressed worlds back to plain JSON);
-   `update-bridge.bat` applies a repository update right now.
-5. Keep the laptop on and logged in. The bridge restarts itself at logon.
+   database, `UNPACK-WORLDS` converts compressed worlds back to plain
+   JSON); `update-bridge.bat` applies a repository update right now and
+   restarts; `rollback-bridge.bat` puts the previous files back.
+5. Keep the laptop on and logged in while you play. After a reboot, start
+   the bridge again with `start.bat` (by decision nothing starts at logon).
+
+The bridge never stops on a minor error: if Postgres dies it is restarted
+by itself (about 2 s), a wrong `INTERNAL_TOKEN` or `RENDER_URL` in `.env` is
+picked up after saving the file (no restart), and the shutdown that
+`stop.bat` / Ctrl+C / an update starts always ends within 10 s even when
+Postgres ignores a clean stop.
 
 After the first install the bridge keeps itself up to date from this
 repository: at start-up and every 6 hours it compares every file with
@@ -238,13 +253,16 @@ next start if it does not exist yet and its password is never overwritten.
 |---|---|
 | Friend pushes, invites or letters never arrive | `https://<realtime>/health` → `mainGate.status` is not `ok`: `unauthorized` = `INTERNAL_TOKEN` differs from main's (or is unset) on the realtime service; `unreachable` = `MAIN_SERVER_URL` wrong. Fix the variable, redeploy realtime. |
 | Logins and saves fail with "bridge offline" | The laptop is off, asleep, or the bridge is stopped (`stop-now.flag` present?). `https://<main>/health` shows `bridge.connected: false`. Start the bridge (`start.bat`) and check `http://localhost:7878`. |
+| "The laptop's database is restarting" / "database is not ready" | The bridge is up but Postgres is not (yet): it restarts it by itself and shouts the reason on `http://localhost:7878`. Usually a few seconds on the first start (schema sync); if it stays, read the red lines there. |
+| The bridge window closed or says nothing works | Read the red `!!` lines in that window or in `bridge-log.txt`; the status page lists the last 30. Then `start.bat` again - it takes over from anything left running. |
+| "another process is running" after starting | No longer possible: the new bridge takes over. If you still see it you are running an older `laptop-bridge.mjs` - `update-bridge.bat` or unzip the new release over the folder. |
 | `fastStore.pending` keeps growing | The laptop answers but a write keeps failing verification (`fastStore.degraded: true` in `/health`). Read the laptop's `bridge-log.txt`; usually the laptop folder is on an older schema (`update-bridge.bat`) or its disk is full. |
 | Game join says "No game hosts are registered" | `curl https://<gamehost>/health`: `registered: false` + `lastRegisterError` (wrong `MAIN_SERVER_URL` or `INTERNAL_TOKEN`). |
 | Realtime connects then instantly drops | `AUTH_SECRET` on realtime differs from main's. |
 | `502` / cold start on first request | Free-tier wake-up (~30-60 s); add the keep-awake monitor. |
 | Build fails: `Could not resolve "react"` / `"zustand"` / `"rapier"` while bundling `engine/` | Those packages must stay in `dependencies` (Render builds with `NODE_ENV=production`, npm skips devDependencies then). |
 | Free hours exhausted (service suspended) | That account hosts more than one always-awake service. Move one to another account. |
-| The bridge updated itself into a broken state | It restores the previous backup set after 4 failed starts. Backups live in `.bridge-backups/<date>/` (last 3 kept). |
+| The bridge updated itself into a broken state | Double-click `rollback-bridge.bat`: it puts the previous backup set back and starts again. Backups live in `.bridge-backups/<date>/` (last 3 kept). |
 
 ---
 

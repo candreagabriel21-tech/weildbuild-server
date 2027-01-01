@@ -1,8 +1,8 @@
 {
   "name": "weildbuild-server",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "private": true,
-  "description": "WeildBuild platform servers: Main Server (REST API + orchestration), Realtime (presence/chat), Game Host (game instances). Deploys to Render; the database runs ON THE LAPTOP (embedded Postgres behind the pull-bridge). Render keeps a journaled in-memory copy of the hot tables so logins, registrations, guest sessions and page loads need zero laptop round trips; every write is fsync'ed to Render's disk first, then copied to the laptop inside one Postgres transaction, read back and verified field by field before the journal entry is dropped. Game worlds are stored compressed with a checksum, API responses and the Render<->laptop transport are gzipped, and the laptop bridge keeps itself up to date from this repository (bridge-updater.mjs + bridge-manifest.json). Set WB_FASTSTORE=0 to switch the fast store off.",
+  "description": "WeildBuild platform servers: Main Server (REST API + orchestration), Realtime (presence/chat), Game Host (game instances). Deploys to Render; the database runs ON THE LAPTOP (embedded Postgres behind the pull-bridge). Render keeps a journaled in-memory copy of the hot tables so logins, registrations, guest sessions and page loads need zero laptop round trips; every write is fsync'ed to Render's disk first, then copied to the laptop inside one Postgres transaction, read back and verified field by field before the journal entry is dropped. Game worlds are stored compressed with a checksum, API responses and the Render<->laptop transport are gzipped, and the laptop bridge keeps itself up to date from this repository (bridge-updater.mjs + bridge-manifest.json). Bridge 2.0 (1.2.5): a new bridge takes over from an older one, never exits on a recoverable error (Postgres watchdog, bounded shutdown), stores whatever it is given, and nothing starts at logon. Set WB_FASTSTORE=0 to switch the fast store off.",
   "//": "BUILD FIX v1.2.1: prisma, typescript, tsx, esbuild, react, three, @dimforge/rapier3d-compat and zustand all live in dependencies ON PURPOSE. Render builds run with NODE_ENV=production, and npm silently skips devDependencies in that mode. That is what broke BOTH the v1.1 deploy (TS7016: no declaration file for 'express') AND the v1.2 deploy (esbuild could not resolve the engine packages (rapier / zustand) while bundling engine/, and zustand's entry also imports react). The engine bundler inlines these packages at build time. Do NOT move them back to devDependencies.",
   "engines": {
     "node": ">=18.0.0"
@@ -35,8 +35,11 @@
     "test:room-registry": "tsx tests/test-room-registry.ts",
     "test:outage": "tsx tests/test-outage-resilience.ts",
     "test:bridge-poll": "tsx tests/test-bridge-poll.ts",
-    "test:fast-store": "tsx tests/test-fast-store-reads.ts && tsx tests/test-fast-store-flush.ts",
-    "test:player-proxy": "npm run build:world-runtime && tsx tests/test-player-proxy.ts"
+    "test:fast-store": "tsx tests/test-fast-store-reads.ts && tsx tests/test-fast-store-flush.ts && tsx tests/test-fast-store-offline.ts",
+    "test:player-proxy": "npm run build:world-runtime && tsx tests/test-player-proxy.ts",
+    "test:bridge-chaos": "node scripts/bridge-chaos-test.mjs",
+    "test:bridge-bat": "node scripts/bridge-bat-test.mjs",
+    "check:bridge-manifest": "node scripts/build-bridge-manifest.mjs --check"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

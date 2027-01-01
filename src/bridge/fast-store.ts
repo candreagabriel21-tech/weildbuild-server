@@ -956,6 +956,15 @@ function hasPending(): boolean {
 /** Wait until every acknowledged write is on the laptop. Fails loudly rather than answering from stale data. */
 export function flushAll(timeoutMs: number): Promise<void> {
   if (!hasPending()) return Promise.resolve();
+  // v1.2.5: nothing can flush while the laptop is away. The barrier used to
+  // sit out its whole 30 s timeout anyway, so after the laptop went down
+  // every write on a table with unflushed entries held the page for 30 s
+  // ("stuck on loading"). Fail at once with the reason instead; the entries
+  // stay in the journal and flush when the laptop polls again.
+  if (!deps!.isConnected()) {
+    const waiting = entries.filter((e) => e.state !== "failed").length;
+    return Promise.reject(new Error(`fast store: ${waiting} write(s) are still waiting for a laptop that is not connected`));
+  }
   scheduleFlush();
   return new Promise<void>((resolve, reject) => {
     const started = Date.now();
@@ -982,6 +991,9 @@ function pendingTouches(model: string, keys: string[] | null): boolean {
 
 /** Wait for pending writes that could affect `keys` of `model` (all of them when keys is null). */
 async function barrierFor(model: string, keys: string[] | null): Promise<void> {
+  // While the laptop is away nothing can flush: skip the wait, the direct
+  // path below answers "bridge offline" at once.
+  if (!deps!.isConnected()) return;
   if (pendingTouches(model, keys)) await barrier();
 }
 

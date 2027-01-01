@@ -37,4 +37,13 @@ node scripts/stack.mjs down bridge
 # the 2026-12-30 outage. See scripts/test-bridge-upgrade.mjs.
 node scripts/test-bridge-upgrade.mjs
 
+# Bridge 2.0 against hostile input: corrupt / conflicting / oversized jobs,
+# garbage poll answers, an older bridge to take over from, dead and frozen
+# Postgres, the stop flag. Throw-away database, no stack needed.
+node scripts/bridge-chaos-test.mjs
+
+# bridge-manifest.json must list every file with its current sha256, or
+# the laptop updater would overwrite the new files with stale ones.
+node scripts/build-bridge-manifest.mjs --check
+
 echo "--- CI: all server checks passed ---"

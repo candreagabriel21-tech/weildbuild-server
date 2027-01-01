@@ -41,10 +41,15 @@ export function describeError(e: unknown): { status: number; message: string; co
   const prismaCode = typeof err?.code === "string" && /^P\d{4}$/.test(err.code) ? err.code : undefined;
   if (prismaCode === "P2025") return { status: 404, message: "That record no longer exists.", code: "not_found" };
   if (prismaCode === "P2002") return { status: 409, message: "That already exists.", code: "conflict" };
-  if (/bridge offline|laptop not connected/i.test(message)) {
+  if (/bridge offline|laptop not connected|waiting for a laptop that is not connected/i.test(message)) {
     return { status: 503, message: "The database is reconnecting right now. Please try again in a few seconds.", code: "database_offline" };
   }
-  if (/timed out|timeout/i.test(message)) {
+  // v2.0: the laptop bridge answers at once with this code while its own
+  // database is restarting (it restarts it by itself); no need to wait.
+  if (err?.code === "WB_DB_DOWN" || /local database is not ready/i.test(message)) {
+    return { status: 503, message: "The laptop's database is restarting - it does that by itself. Please try again in a few seconds.", code: "database_restarting" };
+  }
+  if (/timed out|timeout|still waiting for the laptop after/i.test(message)) {
     return { status: 504, message: "The database took too long to answer. Please try again.", code: "database_timeout" };
   }
   if (/bridge rejects unknown bucket/i.test(message)) return { status: 400, message: "Invalid storage request.", code: "bad_request" };

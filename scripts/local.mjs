@@ -16,6 +16,7 @@ const env = {
   ...process.env,
   NODE_ENV: "development",
   RENDER_URL: MAIN,
+  USE_BRIDGE: "1",
   MAIN_SERVER_URL: MAIN,
   MAIN_PUBLIC_URL: MAIN,
   REALTIME_SERVER_URL: REALTIME,

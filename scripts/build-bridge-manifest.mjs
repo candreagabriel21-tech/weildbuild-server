@@ -29,6 +29,12 @@ const EXCLUDE_PREFIXES = [".bridge-", ".env"];
 let files = [];
 try {
   files = execSync("git ls-files", { cwd: root, encoding: "utf8" }).split("\n").map((s) => s.trim()).filter(Boolean);
+  // git ls-files only knows COMMITTED/STAGED files. A new laptop file that
+  // was never `git add`ed would silently miss the manifest - and the
+  // updater on every laptop would then delete it as "unknown". Say so.
+  const untracked = execSync("git ls-files --others --exclude-standard", { cwd: root, encoding: "utf8" }).split("\n").map((s) => s.trim()).filter(Boolean)
+    .filter((f) => !EXCLUDE_FILES.has(f) && f !== "bridge-manifest.json");
+  if (untracked.length) console.warn(`!! ${untracked.length} untracked file(s) are NOT in the manifest (git add them first):\n   ${untracked.join("\n   ")}`);
 } catch {
   const walk = (dir, rel = "") => {
     for (const name of fs.readdirSync(dir)) {
@@ -74,6 +80,23 @@ const manifest = {
     "=18.0.0",
   ],
 };
-fs.writeFileSync(path.join(root, "bridge-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+// `--check`: CI refuses a stale manifest (compare everything but the
+// timestamp), so a changed laptop file can never ship without a rebuild.
+const text = JSON.stringify(manifest, null, 2) + "\n";
 const total = manifest.files.reduce((n, f) => n + f.bytes, 0);
-console.log(`bridge-manifest.json: ${manifest.files.length} files, ${(total / 1024).toFixed(0)} KB, bridge version ${manifest.bridgeVersion}`);
+if (process.argv.includes("--check")) {
+  const current = fs.existsSync(path.join(root, "bridge-manifest.json")) ? JSON.parse(fs.readFileSync(path.join(root, "bridge-manifest.json"), "utf8")) : null;
+  const strip = (m) => JSON.stringify({ ...m, generatedAt: "" });
+  if (!current || strip(current) !== strip(manifest)) {
+    console.error("!!! bridge-manifest.json is stale: run  npm run build:bridge-manifest  and commit it");
+    const now = new Map(manifest.files.map((f) => [f.path, f.sha256]));
+    const old = new Map((current?.files || []).map((f) => [f.path, f.sha256]));
+    for (const [p, h] of now) if (old.get(p) !== h) console.error(`    ${old.has(p) ? "changed" : "new"}: ${p}`);
+    for (const p of old.keys()) if (!now.has(p)) console.error(`    removed: ${p}`);
+    process.exit(1);
+  }
+  console.log(`bridge-manifest.json is current (${manifest.files.length} files, bridge version ${manifest.bridgeVersion})`);
+} else {
+  fs.writeFileSync(path.join(root, "bridge-manifest.json"), text);
+  console.log(`bridge-manifest.json: ${manifest.files.length} files, ${(total / 1024).toFixed(0)} KB, bridge version ${manifest.bridgeVersion}`);
+}

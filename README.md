@@ -1,6 +1,39 @@
 # WeildBuild Server
 
-> **Version 1.2.3: fast logins, compressed worlds, self-updating bridge.**
+> **Version 1.2.5: Bridge 2.0 - a dumb, sturdy data dump.**
+>
+> The laptop bridge (`laptop-bridge.mjs`) was rewritten from scratch after a
+> week of "it broke, I rebooted, it said another process is running":
+>
+> 1. **A new bridge always wins.** `start.bat` while an older bridge runs
+>    (hung, zombie, hidden, from any folder): the new one asks it to stop,
+>    ends it if it does not, and takes over. It never quits with "another
+>    process is running". Only a process that really is a bridge
+>    (`node .../laptop-bridge.mjs`, checked by its arguments, never by a
+>    text match) is ever ended.
+> 2. **It does not care what is in a job.** Any bucket, any key, any size,
+>    any bytes: stored. Wrong checksums, odd characters, junk arguments -
+>    logged in plain words, stored anyway. Only the job protocol can fail a
+>    job, and the server is told the reason every time.
+> 3. **A minor error never stops it.** Every problem is shouted (console,
+>    `bridge-log.txt`, the status page at http://localhost:7878) and the
+>    loop keeps going. It never exits on a recoverable error: Postgres is
+>    restarted by a watchdog when it dies, the schema sync retries, `.env`
+>    edits are picked up live. Shutdown always finishes within 10 s, even
+>    when Postgres ignores a clean stop (the old bridge could hang there
+>    forever, holding its port - that was the zombie).
+> 4. **Nothing runs at logon.** `install.bat` removes the old hidden
+>    auto-start task; the bridge runs when you start it.
+>
+> On the server side every job now has a deadline by type (a plain query is
+> answered with a clear 504 after 20 s instead of holding the page for a
+> minute) and "the laptop's database is restarting" is a clear 503. The
+> browser app gives every request a deadline and the Publish dialog shows
+> the real reason when something fails. Proofs: `scripts/bridge-chaos-test.mjs`
+> (140 checks: hostile jobs, garbage from the server, takeover, dead and
+> frozen Postgres, stop flag) runs in CI on Linux AND on a Windows runner.
+>
+> ### Earlier: Version 1.2.3 - fast logins, compressed worlds, self-updating bridge.
 >
 > The database lives on your laptop and Render relays every query to
 > it. That relay used to make each database call a round trip
@@ -41,6 +74,17 @@
 > The laptop bridge also starts faster (no 5-60 s `prisma db push`
 > when the schema has not changed), stops cleanly (`stop.bat`), and
 > recovers from an unclean stop without a restart loop.
+>
+> ### Running the bridge on the laptop (2.0)
+>
+> | Action | How |
+> |---|---|
+> | Start | `start.bat` (a window with the live log). Starting it again while one runs = the new one takes over from the old one. |
+> | Look | http://localhost:7878 - state of the poll loop and the database, whether the server sees this laptop, and the last 30 problems it shouted. |
+> | Stop | `stop.bat` - clean stop, ends only the process named in `bridge.lock`, always done within ~12 s. |
+> | Update now | `update-bridge.bat` - verified download, backup, restart in a new window. |
+> | Undo an update | `rollback-bridge.bat` - puts the previous files back and starts again. |
+> | Logon | Nothing. It runs only when you start it. |
 
 The platform backend for **WeildBuild**, a 3D game creation platform (think Roblox Studio): a REST API, a realtime server and game hosts, deployed on Render's free tier, with the database and file storage on your own laptop behind a pull bridge.
 
@@ -63,7 +107,7 @@ weildbuild-server/
   bridge-updater.mjs  keeps the laptop in sync with this repo
   bridge-manifest.json  file list + sha256 for the updater
                        (rebuild: npm run build:bridge-manifest)
-  install.bat / start.bat / stop.bat / db.bat / update-bridge.bat
+  install.bat / start.bat / stop.bat / db.bat / update-bridge.bat / rollback-bridge.bat
   scripts/             local stack, stack control, manifest builder, tests
   tests/               password compat, world format, netcode tests
   smoke-test.mjs       34 end-to-end checks against a running stack
@@ -118,6 +162,11 @@ npm run test:compat        # password hashing compatibility
 npm run test:world-store   # compressed world format (pack, unpack, damage)
 npm run test:updater       # bridge auto-update logic against a fake repo
 npm run build:bridge-manifest   # after changing files that live on the laptop
+node scripts/bridge-chaos-test.mjs     # the bridge against hostile jobs,
+                                      # garbage answers, takeover, dead /
+                                      # frozen Postgres, stop flag (needs
+                                      # node_modules + a built client)
+node scripts/test-bridge-upgrade.mjs   # stale Prisma client after an update
 ```
 
 Everything GitHub runs on every push, in one go (the unit suites, then the
@@ -131,7 +180,7 @@ With the stack running: `node scripts/bridge-e2e-test.mjs` measures the laptop r
 
 ## Deploying
 
-Read **[DEPLOY.md](./DEPLOY.md)**. Short version: every service is one Render web service from this repo; the laptop runs `install.bat` once and keeps the bridge running.
+Read **[DEPLOY.md](./DEPLOY.md)**. Short version: every service is one Render web service from this repo; the laptop runs `install.bat` once, and the bridge runs whenever you double-click `start.bat` (nothing at logon).
 
 Optional environment variables (all have safe defaults):
 
@@ -145,6 +194,10 @@ Optional environment variables (all have safe defaults):
 | `BRIDGE_UPDATE_REPO` / `BRIDGE_UPDATE_REF` | this repo / `main` | where the updater looks |
 | `BRIDGE_UPDATE_INTERVAL_HOURS` | `6` | `0` = only at start-up |
 | `BRIDGE_UPDATE_APPLY` | `1` | `0` = report available updates without installing them |
+| `BRIDGE_DB_TIMEOUT_MS` | `20000` | server: how long a plain database job may take before the request gets a clear 504 |
+| `BRIDGE_RAW_TIMEOUT_MS` | `30000` | server: same for raw SQL jobs |
+| `BRIDGE_TX_TIMEOUT_MS` | `120000` | server: same for flush transactions (`db.tx`, they can carry whole worlds) |
+| `BRIDGE_JOB_TIMEOUT_MS` | `60000` | server: same for storage jobs |
 
 ## API surface (v1)
 

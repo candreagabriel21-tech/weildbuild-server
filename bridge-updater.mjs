@@ -302,16 +302,25 @@ export function restoreLastBackup(dir, log = console.log) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const dir = path.dirname(fileURLToPath(import.meta.url));
+  const log = (l) => console.log(l);
+  if (process.argv.includes("--rollback")) {
+    // Put the previous backup set back (used by rollback-bridge.bat when a
+    // fresh update leaves the bridge unable to start).
+    const ok = restoreLastBackup(dir, log);
+    console.log(ok ? "Previous files restored. Start the bridge again (start.bat)." : "Nothing to roll back: no update has ever been applied here.");
+    process.exit(ok ? 0 : 1);
+  }
   if (!process.argv.includes("--once")) {
     console.log("WeildBuild bridge updater");
     console.log("The bridge checks GitHub by itself (every few hours and at start-up).");
-    console.log("To check and apply right now:  node bridge-updater.mjs --once");
-    console.log("After it reports changes, restart the bridge:  stop.bat  then  start.bat");
+    console.log("To check and apply right now:  double-click  update-bridge.bat");
+    console.log("To undo the last update:      double-click  rollback-bridge.bat");
     process.exit(0);
   }
-  checkAndApply({ dir, log: console.log, env: process.env }).then((r) => {
+  checkAndApply({ dir, log, env: process.env }).then((r) => {
+    // exit codes for update-bridge.bat: 0 = applied (restart needed), 2 = nothing to do, 1 = failed
     console.log(r.error ? `! ${r.error}` : r.summary);
-    if (r.restartNeeded) console.log("Restart the bridge to run the new files:  stop.bat  then  start.bat");
-    process.exit(r.error ? 1 : 0);
+    if (r.error) console.log("Nothing was changed, the bridge keeps running untouched.");
+    process.exit(r.error ? 1 : r.restartNeeded ? 0 : 2);
   }).catch((e) => { console.error(`! update check failed: ${e.message}`); process.exit(1); });
 }

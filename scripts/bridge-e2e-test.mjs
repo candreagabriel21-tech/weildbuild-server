@@ -194,7 +194,8 @@ function stackEnv() {
   const MAIN_HOST = "http://localhost:8765", REALTIME = "http://localhost:8766";
   return {
     ...process.env, NODE_ENV: "development", PORT: "8765",
-    RENDER_URL: MAIN_HOST, MAIN_SERVER_URL: MAIN_HOST, MAIN_PUBLIC_URL: MAIN_HOST, REALTIME_SERVER_URL: REALTIME,
+    RENDER_URL: MAIN_HOST,    USE_BRIDGE: "1",
+ MAIN_SERVER_URL: MAIN_HOST, MAIN_PUBLIC_URL: MAIN_HOST, REALTIME_SERVER_URL: REALTIME,
     HOST_PUBLIC_URL: "http://localhost:8767", HOST_ID: "local", HOST_LABEL: "Local test", ALLOWED_ORIGINS: "http://localhost:3000",
     AUTH_SECRET: "local-testing-only-not-a-real-secret-0000", INTERNAL_TOKEN: "local-testing-only-token", USE_EMBEDDED_PG: "1",
     PG_DATA_DIR: path.join(data, "pgdata"), PG_PORT: "5455", PG_USER: "postgres", PG_PASSWORD: "localtest", PG_DB_NAME: "weildbuild_local",
@@ -261,9 +262,16 @@ async function migrationAndRecovery(ctx) {
   check("journal empty after restart", st.fastStore && st.fastStore.pending === 0, JSON.stringify(st.fastStore));
   const rec = await db.session.findUnique({ where: { token: recToken } });
   check("unflushed journal entry replayed to the laptop after a restart", !!rec);
-  const grow = await db.game.findUnique({ where: { id: ctx.oldId } });
   const wrow = await db.gameWorld.findUnique({ where: { gameId: ctx.oldId } });
   check("legacy plain world moved to compressed storage", !!wrow && Buffer.from(wrow.world).subarray(0, 5).toString("ascii") === "WBGZ1");
+  // The server verifies the compressed copy FIRST and only then drops the
+  // plain copy (a second journaled write, flushed a moment later): wait for it.
+  let grow = null;
+  for (let i = 0; i < 60; i++) {
+    grow = await db.game.findUnique({ where: { id: ctx.oldId } });
+    if (grow && grow.extraData && grow.extraData.studioState === undefined) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
   check("plain copy removed from extra_data", !!grow && grow.extraData && grow.extraData.studioState === undefined);
   check("other extra_data fields kept", grow && grow.extraData.max_players === 5 && grow.extraData.public === true);
   const got = await api(`/games?id=${ctx.oldId}`);
