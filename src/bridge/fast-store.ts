@@ -513,6 +513,9 @@ function setCell(m: ModelState, key: string, cell: ViewCell): void {
     m.lru.push(key);
   }
   cell.ver = (prev ? prev.ver : 0) + 1;
+  // A view that does not know a key cannot claim to hold every row: a list
+  // served from it would silently skip that row.
+  if (cell.kind === "unknown") m.complete = false;
   if (cell.kind === "row") {
     cell.bytes = approxBytes(cell.row);
     m.bytes += cell.bytes;
@@ -897,10 +900,14 @@ function direct(model: string, op: string, args: unknown): Promise<unknown> {
 }
 
 function invalidateModel(m: ModelState): void {
-  m.cells.clear();
-  for (const u of m.uniq.values()) u.clear();
-  m.lru = [];
-  m.bytes = 0;
+  // The journal's rows (acknowledged writes the laptop has not received
+  // yet) are the newest truth for their keys. They survive the
+  // invalidation: reads no longer wait for the flush (readBarrier), so a
+  // view rebuilt from the laptop while writes are pending must still carry
+  // them - or a user who just signed up would vanish from every read until
+  // the flush landed.
+  for (const key of [...m.cells.keys()]) if (!m.pendingKeys.has(key)) dropCell(m, key);
+  m.lru = m.lru.filter((k) => m.cells.has(k));
   m.complete = false;
   // Let the next warm-up cycle load the whole table again. Without this a
   // model invalidated once (for example by markNotificationsRead, a write
@@ -963,19 +970,84 @@ export function flushAll(timeoutMs: number): Promise<void> {
 }
 const barrier = () => flushAll(BARRIER_TIMEOUT_MS);
 
-/** Wait for pending writes that could affect `keys` of `model` (all of them when keys is null). */
-async function barrierFor(model: string, keys: string[] | null): Promise<void> {
-  const touches = entries.some((e) => e.state !== "failed" && e.ops.some((o) => {
+/** Do pending journal entries touch `keys` of `model` (any key when keys is null)? */
+function pendingTouches(model: string, keys: string[] | null): boolean {
+  return entries.some((e) => e.state !== "failed" && e.ops.some((o) => {
     if (o.model !== model) return false;
     if (keys === null) return true;
     const ks = keysOfOp(SPEC_BY_MODEL.get(o.model)!, models.get(o.model)!, o);
     return ks === null || ks.some((k) => keys.includes(k));
   }));
-  if (touches) await barrier();
+}
+
+/** Wait for pending writes that could affect `keys` of `model` (all of them when keys is null). */
+async function barrierFor(model: string, keys: string[] | null): Promise<void> {
+  if (pendingTouches(model, keys)) await barrier();
+}
+
+/** How long a READ waits for pending writes before asking the laptop anyway. */
+const READ_GRACE_MS = parseInt(process.env.BRIDGE_READ_GRACE_MS || "1500", 10);
+
+/** A read never sits on the 30 s barrier. It gives an in-flight flush a short
+ *  moment (a healthy laptop adds no latency: the wait ends as soon as the
+ *  journal drains), then asks the laptop regardless; the journal's view is
+ *  laid over the answer (overlayJournal), so the result is current even when
+ *  the laptop has not received every acknowledged write yet. The old barrier
+ *  made every list on a cold server wait 30 s and fail while the laptop was
+ *  slow - the lobby showed no games at all. */
+async function readBarrier(model: string, keys: string[] | null): Promise<void> {
+  const started = Date.now();
+  while (pendingTouches(model, keys)) {
+    scheduleFlush();
+    if (Date.now() - started >= READ_GRACE_MS) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/** A list answer from the laptop with the journal's view on top: a pending
+ *  row replaces the laptop's stale copy, a journaled create the laptop has
+ *  not received yet is added, a journaled delete is removed. The query's
+ *  `where` applies to the journal's rows exactly as it applied on the laptop
+ *  (a pending row that does not match is not added, and a pending change
+ *  that makes a laptop row stop matching removes it); sorting and the
+ *  skip/take window are re-applied to the merged list. */
+function overlayJournal(m: ModelState, op: FsOp, rows: Record<string, any>[]): unknown[] {
+  const spec = m.spec;
+  const a = op.args || {};
+  const where = a.where;
+  // With relations included the laptop's answer is the only truth.
+  if (a.include) return rows;
+  // A selected read gets journal rows in the same (projected) shape.
+  const shaped = (v: Record<string, any>): Record<string, any> => (a.select ? project(v, a.select) : v);
+  const out: Record<string, any>[] = [];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (!r || typeof r !== "object") continue;
+    const pk = r[spec.pk];
+    if (pk === undefined || pk === null) { out.push(r); continue; }
+    const key = String(pk);
+    seen.add(key);
+    if (m.pendingKeys.has(key)) {
+      const v = viewRow(m, key);
+      if (v === null) continue;                                  // deleted in the journal
+      if (v) { if (matchesWhere(spec, v, where) !== false) out.push(shaped(v)); continue; }
+    }
+    out.push(r);
+  }
+  for (const key of m.pendingKeys) {
+    if (seen.has(key)) continue;
+    const v = viewRow(m, key);
+    if (v && matchesWhere(spec, v, where) === true) out.push(shaped(v));
+  }
+  // The laptop sorted and limited its own answer; the merged list gets the
+  // same treatment (only when this read is sorted or limited at all).
+  const order = a.orderBy ? parseOrderBy(a.orderBy) : null;
+  if (!order && !a.skip && !a.take) return out;
+  return finishRead({ ...op, args: { ...a, select: undefined } }, out) as unknown[];
 }
 
 async function forward(m: ModelState, op: FsOp): Promise<unknown> {
-  await barrier();
+  await readBarrier(m.spec.model, null);
   return withModelLock(m, async () => {
     // Another request may have made the view good enough while we waited.
     if (READ_OPS.has(op.op)) {
@@ -1001,12 +1073,21 @@ async function forward(m: ModelState, op: FsOp): Promise<unknown> {
       } else if (!partial) {
         cacheRows(m, result as unknown[], since);
       }
-    } else if ((op.op === "findUnique" || op.op === "findFirst") && !partial) {
-      const r = result as any;
-      if (r && typeof r === "object") cacheRows(m, [r], since);
-      else if (r === null) rememberAbsent(m, a.where, since);
     }
-    return result;
+    // The caller gets the laptop's answer with the journal on top (pending
+    // writes are the newest truth, whether or not the laptop has them yet).
+    let answered = result;
+    if (op.op === "findMany" && Array.isArray(result)) answered = overlayJournal(m, op, result as Record<string, any>[]);
+    if ((op.op === "findUnique" || op.op === "findFirst") && !partial) {
+      const r = result as any;
+      if (r && typeof r === "object") {
+        cacheRows(m, [r], since);
+        // A journaled write on this row is the newer truth.
+        const key = String(r[m.spec.pk]);
+        if (m.pendingKeys.has(key)) answered = viewRow(m, key) ?? null;
+      } else if (r === null) rememberAbsent(m, a.where, since);
+    }
+    return answered;
   });
 }
 
@@ -1025,7 +1106,7 @@ function rememberAbsent(m: ModelState, where: any, since: Map<string, number>): 
 /** A keyed read whose key is not in the view: wait for pending writes, ask the laptop once, cache it. */
 async function fetchKeyed(m: ModelState, op: FsOp): Promise<unknown> {
   const kw0 = keyOfWhere(m.spec, (op.args || {}).where);
-  await barrierFor(m.spec.model, kw0 && kw0.field === m.spec.pk ? [String(kw0.value)] : null);
+  await readBarrier(m.spec.model, kw0 && kw0.field === m.spec.pk ? [String(kw0.value)] : null);
   const since = snapshotVers(m);
   const result = await direct(op.model, op.op, op.args);
   const a = op.args || {};
@@ -1194,9 +1275,10 @@ async function flushBatch(batch: Entry[]): Promise<void> {
         if (!g) { g = { m, key, rb, entries: [], expect: { kind: "row", fields: {} } }; groups.set(id, g); }
         if (!g.entries.includes(e)) g.entries.push(e);
         const written = reviveArgs(writtenFields(op)) as Record<string, unknown>;
+        const expected: Record<string, unknown> = {};
+        for (const [f, v] of Object.entries(written)) expected[f] = expectedField(m, key, f, v);
         if (op.op === "delete" || op.op === "deleteMany") g.expect = { kind: "absent" };
-        else if (op.op === "create" || op.op === "upsert") g.expect = { kind: "row", fields: { ...(g.expect.kind === "row" ? g.expect.fields : {}), ...written } };
-        else g.expect = { kind: "row", fields: { ...(g.expect.kind === "row" ? g.expect.fields : {}), ...written } };
+        else g.expect = { kind: "row", fields: { ...(g.expect.kind === "row" ? g.expect.fields : {}), ...expected } };
       }
     }
   }
@@ -1213,7 +1295,22 @@ async function flushBatch(batch: Entry[]): Promise<void> {
         appendJournal({ t: "fail", id: e.id, error: e.error });
         if (!failed.includes(e)) failed.push(e);
       }
-      setCell(g.m, g.key, { kind: "unknown", ver: 0 });
+      // The laptop is the durable truth, and it read the row back in the
+      // same transaction it applied the writes in: whatever it has IS the
+      // row. Adopt it, release the key and let reads see the row again. (The
+      // old code left an "unknown" cell in a view still marked complete and
+      // never released the key: the row was missing from every list and the
+      // fresh laptop row was never cached again - until a restart.)
+      const cell = g.m.cells.get(g.key);
+      const local = cell?.kind === "row" ? cell.row : undefined;
+      if (g.rb?.row && typeof g.rb.row === "object" && local) {
+        setCell(g.m, g.key, { kind: "row", row: adoptReadback(g.m.spec, g.rb.row, local), ver: 0, bytes: 0 });
+      } else {
+        setCell(g.m, g.key, { kind: "unknown", ver: 0 });
+      }
+      const stillPending = entries.some((other) => other.state !== "done" && other.state !== "failed" && !g.entries.includes(other) &&
+        other.ops.some((o) => o.model === g.m.spec.model && (keysOfOp(g.m.spec, g.m, o) || []).includes(g.key)));
+      if (!stillPending) g.m.pendingKeys.delete(g.key);
       warn(`entry ${g.entries.map((e) => e.id).join(",")} (${g.m.spec.model} ${g.key}) kept in the journal: ${problem}` + (process.env.WB_FASTSTORE_DEBUG ? ` | expected ${JSON.stringify(g.expect)} | laptop has ${JSON.stringify(g.rb?.row ?? null).slice(0, 300)}` : ""));
       continue;
     }
@@ -1256,6 +1353,27 @@ function writtenFields(op: FsOp): Record<string, unknown> {
   if (op.op === "create") return a.data || {};
   if (op.op === "upsert") return { ...(a.create || {}), ...(a.update || {}) };
   return a.data || {};
+}
+
+const PRISMA_ATOMIC_OPS = new Set(["increment", "decrement", "multiply", "divide", "set"]);
+
+/** The value a written field must have on the laptop. A literal stays as it
+ *  is; a Prisma atomic update ({ increment: 1 }, { set: x }, ...) is not a
+ *  value at all - the view already applied that write, so the expected value
+ *  is the view row's. (The old check compared { increment: 1 } with the
+ *  stored number: every counter write "failed verification" and its row
+ *  vanished from the server's reads - a game that was merely JOINED
+ *  disappeared from the lobby.) Returns undefined when nothing can be checked. */
+function expectedField(m: ModelState, key: string, f: string, v: unknown): unknown {
+  if (v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !Buffer.isBuffer(v)) {
+    const ops = Object.keys(v as object);
+    if (ops.length > 0 && ops.every((o) => PRISMA_ATOMIC_OPS.has(o))) {
+      if (ops.includes("set")) return (v as any).set;
+      const row = viewRow(m, key);
+      return row ? row[f] : undefined;
+    }
+  }
+  return v;
 }
 
 /** Compare the merged expectation for one row with the laptop's read-back. Null = they agree. */

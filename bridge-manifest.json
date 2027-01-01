@@ -1,13 +1,8 @@
 {
   "format": 1,
   "bridgeVersion": "1.2.4",
-  "generatedAt": "2027-01-01T15:40:25.743Z",
+  "generatedAt": "2027-01-01T18:39:11.401Z",
   "files": [
-    {
-      "path": "=18.0.0",
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "bytes": 0
-    },
     {
       "path": "DEPLOY.md",
       "sha256": "b866c2931b60f6fd6dc4a73122cc1a13c2a823449bce726129a7017f36e155e1",
@@ -235,8 +230,8 @@
     },
     {
       "path": "engine/game-engine/physics.ts",
-      "sha256": "0ae4aae87ccf981514be3d5018d5a927f7cb15317ca7157022d0f17361efee92",
-      "bytes": 97051
+      "sha256": "1e4c2326e938d963365f5c455800b4063d95e0db7ab07cea801266fafe3b2646",
+      "bytes": 104060
     },
     {
       "path": "engine/netcode-bridge.ts",
@@ -395,8 +390,8 @@
     },
     {
       "path": "laptop-bridge.mjs",
-      "sha256": "527a6a4881a3307c11d6628d8a2bb7cfc4453d905b2f13c20c3dce4bbb429fd0",
-      "bytes": 34144
+      "sha256": "592bf136e08139d634e13cb905cddf6bc3cc3df4c994d4db39a79c16655a57b0",
+      "bytes": 40458
     },
     {
       "path": "local.bat",
@@ -410,8 +405,8 @@
     },
     {
       "path": "package.json",
-      "sha256": "f21e240f66b49d574114538ae5f90e49af96217c258f33f8a3b951935b0cfff5",
-      "bytes": 4312
+      "sha256": "677ec2567c760a827e1267fc64a877631159f802f12d034bb83643a55d913f70",
+      "bytes": 4642
     },
     {
       "path": "platform-patches/PATCHES.md",
@@ -445,8 +440,8 @@
     },
     {
       "path": "scripts/build-bridge-manifest.mjs",
-      "sha256": "b941e493b912da85410237e366a222268e59595ce34a14ee458d5767835aeee6",
-      "bytes": 3330
+      "sha256": "de2f870b097be52ce43cbf5b60d84cffacb5a7475547dcf3a3a1b4ffcf0b16d7",
+      "bytes": 3421
     },
     {
       "path": "scripts/build-world-runtime.mjs",
@@ -505,13 +500,13 @@
     },
     {
       "path": "src/bridge/fast-store.ts",
-      "sha256": "f06ff24bb65e991c506d7860fabc5049b0d33e15a17bd1a58aad95aef8032026",
-      "bytes": 63146
+      "sha256": "869de2060fb24dca411acfa2264b224117d303650275537f6c2a77fe101286bf",
+      "bytes": 69575
     },
     {
       "path": "src/bridge/render-bridge.ts",
-      "sha256": "13698f14d6074c1d6632cd4fd407dfcdc76fae6860c1889b65a4e82dcdb0d262",
-      "bytes": 14580
+      "sha256": "6cc133bee4805d24f0cde6b779e5b058cd0ddc4103a7c9fd8a02535f3a5196e3",
+      "bytes": 20511
     },
     {
       "path": "src/bridge/transport.ts",
@@ -525,8 +520,8 @@
     },
     {
       "path": "src/db/data.ts",
-      "sha256": "7afaf31c573e13ab6375b051c3892b845c62b3fb825f4bb45e5498de95bd1a30",
-      "bytes": 28021
+      "sha256": "a0f59e509f1965a72804effb2de3b15ba80b1ae9240b5e38d526e1698fc4ae34",
+      "bytes": 28103
     },
     {
       "path": "src/db/ensure.ts",
@@ -579,14 +574,19 @@
       "bytes": 8107
     },
     {
+      "path": "src/gamehost/runtime/player-proxy.ts",
+      "sha256": "fe4c7b0eb56b58942e846b5254fe2467a1ae367a8103ae5e62c7fe3da81b804b",
+      "bytes": 8449
+    },
+    {
       "path": "src/gamehost/runtime/world-runtime.ts",
-      "sha256": "d9408d77d3aacfa5db21d9329d40d9d0a9a0adb2c39ec8af98b9c3f600ac2c74",
-      "bytes": 68638
+      "sha256": "fdd5dc4b5f3e9b88b783b1de2c9d484ac703a9b6fdd969518881f9649ec7b997",
+      "bytes": 72581
     },
     {
       "path": "src/gamehost/world-sims.ts",
-      "sha256": "1b93b0296b69f448da378b561bd101ecab25f9421719d7a7d08bd8d21259a656",
-      "bytes": 18859
+      "sha256": "9b7c392fa2278cc76f1f6bd918cf8f3a2d856b8a8acc35e0f63b3bebef650680",
+      "bytes": 19275
     },
     {
       "path": "src/main/index.ts",
@@ -625,8 +625,8 @@
     },
     {
       "path": "src/main/routes/instances.ts",
-      "sha256": "6e7648985557a9c6eec2a08cebcad689010deaae1cea684ece4b90a45e24307e",
-      "bytes": 6289
+      "sha256": "9719cb561503d449760b4810b23035b3c1b9aab0d75ff4075e85ff80f8e1f2a3",
+      "bytes": 6446
     },
     {
       "path": "src/main/routes/internal-social.ts",
@@ -729,6 +729,11 @@
       "bytes": 3423
     },
     {
+      "path": "tests/test-bridge-poll.ts",
+      "sha256": "f6274e97fdbe35f77b5c84fa818ea20e5df5044699ece07e27b2e62155ea83fd",
+      "bytes": 9707
+    },
+    {
       "path": "tests/test-bts-multiplayer.ts",
       "sha256": "cfc8de15e8d58e67ba9141c17d0c807e8603d01de9446e179a3ff83668c721f1",
       "bytes": 14301
@@ -747,6 +752,16 @@
       "path": "tests/test-duplicate-session.ts",
       "sha256": "236307cee6a7e2d05d97e77c5fbd2a3c8b4955205ac9cc90f30100642351acb0",
       "bytes": 12349
+    },
+    {
+      "path": "tests/test-fast-store-flush.ts",
+      "sha256": "240f3ff7029d19a7c411b77eb1d0a1262f8fae9f5d6536f4a3c663b746c33c4d",
+      "bytes": 8186
+    },
+    {
+      "path": "tests/test-fast-store-reads.ts",
+      "sha256": "ad4f7f8eac48a3461751bc1f965f024790c77cfeac91f6ef8be76ca8db579def",
+      "bytes": 8441
     },
     {
       "path": "tests/test-interp.ts",
@@ -772,6 +787,11 @@
       "path": "tests/test-player-collision.ts",
       "sha256": "e90889d8ad167f5c1608934aa83ff5f4e6974f4a3e0b9bde77ac94b143152533",
       "bytes": 6897
+    },
+    {
+      "path": "tests/test-player-proxy.ts",
+      "sha256": "500dd30757da1173001ec22dcd840150fae902ce3d7d1ef0faa34b332793f2da",
+      "bytes": 14868
     },
     {
       "path": "tests/test-room-registry.ts",
@@ -820,6 +840,7 @@
     "start-bridge.bat",
     "stop-bridge.bat",
     "run-install.bat",
-    "start-weildbuild-bridge.vbs"
+    "start-weildbuild-bridge.vbs",
+    "=18.0.0"
   ]
 }

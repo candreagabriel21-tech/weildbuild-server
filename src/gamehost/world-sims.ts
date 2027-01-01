@@ -343,9 +343,11 @@ export class WorldSimManager {
     }
   }
 
-  /** v6.2.6: one 0.25 s character-state report from an owning client
-   * (position/yaw/anim). The worker applies the light checks and keeps
-   * the last accepted report as that player's position. */
+  /** v6.2.6: one character-state report from an owning client
+   * (position/yaw/anim, and since v1.3 the velocity the player tries to
+   * move at - the authority's proxy pushes free crates with it). The
+   * worker applies the light checks and keeps the last accepted report
+   * as that player's position. */
   pstate(instanceId: string, socketId: string, payload: Record<string, unknown>): void {
     const sim = this.sims.get(instanceId);
     if (!sim || !sim.ready || sim.disposed) return;
@@ -359,6 +361,10 @@ export class WorldSimManager {
       walking: !!payload.walking,
       jumping: !!payload.jumping,
       sprint: !!payload.sprint,
+      // Optional (older clients do not send it); forwarded whole or not at all.
+      ...(Number.isFinite(Number(payload.vx)) && Number.isFinite(Number(payload.vy)) && Number.isFinite(Number(payload.vz))
+        ? { vx: Number(payload.vx), vy: Number(payload.vy), vz: Number(payload.vz) }
+        : {}),
     });
   }
 

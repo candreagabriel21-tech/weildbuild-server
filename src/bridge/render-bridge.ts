@@ -7,6 +7,7 @@
 //     background) or queued as a job for the laptop, exactly as
 //     before.
 //   - /__bridge/poll    the laptop pulls the next job(s) (long poll)
+//   - /__bridge/ack     the laptop confirms it received the job(s) (v1.3)
 //   - /__bridge/result  the laptop pushes a job result back
 //   - /__bridge/status  public health numbers
 //   - /__bridge/view/reset  forget the fast store's cached rows
@@ -17,7 +18,10 @@
 // the poll response is gzipped; results may arrive gzipped too
 // (express.json inflates them). The laptop advertises what it
 // understands in the x-wb-cap header ("tx,gzip"), so an older
-// laptop keeps working unchanged.
+// laptop keeps working unchanged. A laptop that advertises "ack" also
+// confirms every delivery the moment it has parsed the response, so a job
+// written into a connection that had already gone away is back in the queue
+// within seconds instead of being lost until the job timeout.
 //
 // Security (unchanged from v1.11):
 //   - INTERNAL_TOKEN via the x-internal-token header (preferred) or
@@ -34,10 +38,22 @@ import { initFastStore, fastStoreHandle, fastStoreStatus, flushAll as fastStoreF
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || "";
 // A slow storage.put (a multi-MB world on a cold laptop disk) needs room.
 const JOB_TIMEOUT_MS = parseInt(process.env.BRIDGE_JOB_TIMEOUT_MS || "60000", 10);
-// One long-poll covers the laptop's full 30 s poll timeout window.
-const POLL_HOLD_MS = parseInt(process.env.BRIDGE_POLL_HOLD_MS || "30000", 10);
+// How long an empty long-poll is held open. It must stay WELL under the
+// laptop's own poll timeout (40 s, laptop-bridge.mjs): with both at 30 s the
+// laptop gave up first on every idle poll ("poll error ... aborted due to
+// timeout"), and a job handed over in that last moment was lost until the
+// 60 s job timeout.
+const POLL_HOLD_MS = parseInt(process.env.BRIDGE_POLL_HOLD_MS || "25000", 10);
 const POLL_BATCH_MAX = parseInt(process.env.BRIDGE_POLL_BATCH_MAX || "5", 10);
 const RESULT_MAX_BYTES = 32 * 1024 * 1024; // a db.tx read-back can carry several rows
+/** How long an ack-capable laptop has to confirm it received a job. The
+ *  laptop acks the instant it parses the poll response, so a missing ack means
+ *  the response went into a connection that had already gone away. */
+const ACK_TIMEOUT_MS = parseInt(process.env.BRIDGE_ACK_TIMEOUT_MS || "5000", 10);
+/** Ack timers of jobs handed to a poll, keyed by job id. */
+const unacked = new Map<string, NodeJS.Timeout>();
+/** A job is written into a poll response at most this many times. */
+const MAX_SENDS = 3;
 const GZIP_MIN_BYTES = 1024;
 const BARRIER_TIMEOUT_MS = 30_000;
 let lastPollAt = 0;
@@ -51,6 +67,12 @@ interface PendingEntry {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
+  /** The laptop confirmed it received this job (ack-capable laptops only). */
+  acked: boolean;
+  /** How many times the job was written into a poll response. */
+  sent: number;
+  /** The job is waiting in the queue (false: it is on its way to the laptop). */
+  inQueue: boolean;
 }
 export interface BridgeJob {
   jobId: string;
@@ -71,6 +93,72 @@ const pending = new Map<string, PendingEntry>();
 const queue: BridgeJob[] = [];
 let waiters: (() => void)[] = [];
 
+/** Wake the oldest long-poll waiter for a job that is queued now. */
+function wakeWaiter(): void {
+  waiters.shift()?.();
+}
+
+/** Take a job out of the queue for delivery (it is now on its way to the laptop). */
+function takeFromQueue(job: BridgeJob): PendingEntry | undefined {
+  const entry = pending.get(job.jobId);
+  if (entry) entry.inQueue = false;
+  return entry;
+}
+
+/** Put a job (back) at the front of the queue and give it a fresh job timeout. */
+function requeue(job: BridgeJob, entry: PendingEntry): void {
+  entry.inQueue = true;
+  queue.unshift(job);
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => onJobTimeout(job, entry), JOB_TIMEOUT_MS);
+  wakeWaiter();
+}
+
+function removeFromQueue(jobId: string): void {
+  const i = queue.findIndex((j) => j.jobId === jobId);
+  if (i >= 0) queue.splice(i, 1);
+}
+
+function forgetJob(jobId: string): void {
+  clearTimeout(unacked.get(jobId));
+  unacked.delete(jobId);
+  removeFromQueue(jobId);
+}
+
+/** Fires when nothing happened for JOB_TIMEOUT_MS in the job's current state. */
+function onJobTimeout(job: BridgeJob, entry: PendingEntry): void {
+  if (!entry.inQueue) {
+    // On its way to the laptop. An unconfirmed delivery (a laptop without
+    // acks, or a response written into a connection that had gone away) gets
+    // exactly one more try while a laptop is connected.
+    if (!entry.acked && entry.sent <= 1 && isBridgeConnected()) {
+      requeue(job, entry);
+      return;
+    }
+  }
+  // Queued for a whole timeout without a poll taking it, or delivered and
+  // never answered: the laptop is gone or too slow for this job.
+  if (pending.get(job.jobId) === entry) {
+    pending.delete(job.jobId);
+    entry.reject(new Error("bridge job timed out - laptop offline or slow?"));
+  }
+  forgetJob(job.jobId);
+}
+
+/** Count the delivery; a laptop that understands acks must confirm it within ACK_TIMEOUT_MS. */
+function trackDelivery(job: BridgeJob, entry: PendingEntry): void {
+  entry.sent++;
+  if (!laptopCaps.has("ack")) return;
+  clearTimeout(unacked.get(job.jobId));
+  unacked.set(job.jobId, setTimeout(() => {
+    unacked.delete(job.jobId);
+    if (entry.acked || pending.get(job.jobId) !== entry || entry.inQueue) return;
+    if (entry.sent >= MAX_SENDS) return; // the job timeout decides
+    // Never confirmed: the response went into a connection that was already gone.
+    requeue(job, entry);
+  }, ACK_TIMEOUT_MS));
+}
+
 export function enqueueBridgeJob(job: Omit<BridgeJob, "jobId">): Promise<unknown> {
   // RENDER NEVER WAITS FOR THE LAPTOP to boot. Bind the port, answer
   // requests, let the laptop dial in when it can.
@@ -82,12 +170,12 @@ export function enqueueBridgeJob(job: Omit<BridgeJob, "jobId">): Promise<unknown
   }
   const jobId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (pending.delete(jobId)) reject(new Error("bridge job timed out - laptop offline or slow?"));
-    }, JOB_TIMEOUT_MS);
-    pending.set(jobId, { resolve, reject, timer });
-    queue.push({ ...job, jobId } as BridgeJob);
-    waiters.shift()?.(); // wake one long-poll waiter
+    const queued = { ...job, jobId } as BridgeJob;
+    const entry: PendingEntry = { resolve, reject, timer: null as unknown as NodeJS.Timeout, acked: false, sent: 0, inQueue: true };
+    entry.timer = setTimeout(() => onJobTimeout(queued, entry), JOB_TIMEOUT_MS);
+    pending.set(jobId, entry);
+    queue.push(queued);
+    wakeWaiter(); // a waiting poll takes the job right away
   });
 }
 
@@ -264,6 +352,11 @@ function sendJson(req: any, res: any, body: unknown): void {
 export const bridgeRouter = Router();
 
 // GET /__bridge/poll - laptop pulls the next job(s), held <= POLL_HOLD_MS.
+//
+// Jobs leave the queue only when the response can actually be written. A poll
+// whose laptop has gone (timeout, network) gets nothing, and should a job
+// still slip into a dead connection, the laptop's missing acknowledgement
+// puts it back into the queue within ACK_TIMEOUT_MS.
 bridgeRouter.get("/poll", (req, res) => {
   if (!tokenOk(req)) { res.status(401).json({ error: "bad token" }); return; }
   const wasConnected = isBridgeConnected();
@@ -279,33 +372,72 @@ bridgeRouter.get("/poll", (req, res) => {
     for (const c of capHeader.split(",")) if (/^[a-z0-9_-]{1,32}$/.test(c.trim())) laptopCaps.add(c.trim());
   }
   const wantsBatch = req.query.batch === "1" || req.query.batch === "true";
+  /** True when the laptop is still there to receive a response. */
+  const clientAlive = (): boolean => !(res.writableEnded || res.destroyed || res.socket?.destroyed);
   (async () => {
     try {
-      let firstJob = queue.shift() || null;
-      if (!firstJob) {
+      if (queue.length === 0) {
+        // Hold the poll open until a job arrives, the hold ends, or the laptop goes away.
         await new Promise<void>((resolve) => {
-          waiters.push(resolve);
-          setTimeout(() => {
-            const i = waiters.indexOf(resolve);
+          const finish = (): void => {
+            const i = waiters.indexOf(finish);
             if (i >= 0) waiters.splice(i, 1);
+            clearTimeout(timer);
+            res.off("close", gone);
             resolve();
-          }, POLL_HOLD_MS);
+          };
+          // On Node 18+ the REQUEST's 'close' fires as soon as a bodyless
+          // GET has been read, so the laptop going away shows on the RESPONSE.
+          const gone = (): void => finish();
+          const timer = setTimeout(finish, POLL_HOLD_MS);
+          waiters.push(finish);
+          res.once("close", gone);
         });
-        firstJob = queue.shift() || null;
       }
-      if (!firstJob) { sendJson(req, res, wantsBatch ? { jobs: [] } : { jobs: [] }); return; }
-      if (!wantsBatch) { sendJson(req, res, firstJob); return; }
-      const batch = [firstJob];
-      while (batch.length < POLL_BATCH_MAX) {
-        const next = queue.shift();
-        if (!next) break;
-        batch.push(next);
+      if (!clientAlive()) {
+        // This poll's laptop is gone: leave the jobs for a poll that can answer.
+        wakeWaiter();
+        return;
       }
-      sendJson(req, res, { jobs: batch });
+      if (queue.length === 0) {
+        sendJson(req, res, { jobs: [] });
+        return;
+      }
+      // The laptop is there: NOW the jobs are ours to deliver.
+      const batch = queue.splice(0, wantsBatch ? Math.min(POLL_BATCH_MAX, queue.length) : 1);
+      const entries = batch.map(takeFromQueue);
+      if (!clientAlive()) {
+        // Gone in the very moment of delivery: put them back at the front.
+        for (let i = batch.length - 1; i >= 0; i--) if (entries[i]) requeue(batch[i], entries[i]!);
+        return;
+      }
+      for (let i = 0; i < batch.length; i++) if (entries[i]) trackDelivery(batch[i], entries[i]!);
+      sendJson(req, res, wantsBatch ? { jobs: batch } : batch[0]);
     } catch (e) {
-      if (!res.headersSent) res.status(500).json({ error: String(e) });
+      if (!res.headersSent && clientAlive()) res.status(500).json({ error: String(e) });
     }
   })();
+});
+
+// POST /__bridge/ack  { jobIds: [...] }  - the laptop has the jobs (delivery confirmed).
+bridgeRouter.post("/ack", (req, res) => {
+  if (!tokenOk(req)) { res.status(401).json({ error: "bad token" }); return; }
+  const ids = Array.isArray(req.body?.jobIds) ? req.body.jobIds : [];
+  for (const id of ids) {
+    if (typeof id !== "string") continue;
+    clearTimeout(unacked.get(id));
+    unacked.delete(id);
+    const entry = pending.get(id);
+    if (!entry) continue;
+    entry.acked = true;
+    // A late acknowledgement (the job was already put back for a retry):
+    // the laptop has the job, so the retry copy is not needed.
+    if (entry.inQueue) {
+      entry.inQueue = false;
+      removeFromQueue(id);
+    }
+  }
+  res.status(204).end();
 });
 
 // POST /__bridge/result  { jobId, ok, data|error }
@@ -316,6 +448,7 @@ bridgeRouter.post("/result", (req, res) => {
   if (entry) {
     pending.delete(r.jobId);
     clearTimeout(entry.timer);
+    forgetJob(r.jobId);
     if (r.ok) {
       try { entry.resolve(reviveTransport(r.data)); }
       catch (e) { entry.reject(new Error(`bad result payload: ${String(e)}`)); }

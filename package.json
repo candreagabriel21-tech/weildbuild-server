@@ -23,7 +23,7 @@
     "build:world-runtime": "node scripts/build-world-runtime.mjs",
     "test:world-runtime": "npm run build:world-runtime && tsx tests/test-world-runtime.ts",
     "test:wbworld": "tsx tests/test-wbworld-server.ts",
-    "test:all": "npm run test:wbworld && npm run test:world-runtime && npm run test:bundle && npm run test:compat && npm run test:world-store && npm run test:room-registry && npm run test:outage && npm run test:updater && tsx tests/test-netcode-e2e.ts && tsx tests/test-bts-multiplayer.ts && tsx tests/test-death-respawn.ts && tsx tests/test-delta-snapshots.ts && tsx tests/test-duplicate-session.ts && tsx tests/test-interp.ts && tsx tests/test-jump-anim.ts && tsx tests/test-player-collision.ts && tsx tests/test-tunneling.ts",
+    "test:all": "npm run test:wbworld && npm run test:world-runtime && npm run test:bundle && npm run test:compat && npm run test:world-store && npm run test:room-registry && npm run test:outage && npm run test:updater && tsx tests/test-netcode-e2e.ts && tsx tests/test-bts-multiplayer.ts && tsx tests/test-death-respawn.ts && tsx tests/test-delta-snapshots.ts && tsx tests/test-duplicate-session.ts && tsx tests/test-interp.ts && tsx tests/test-jump-anim.ts && tsx tests/test-player-collision.ts && tsx tests/test-tunneling.ts && npm run test:bridge-poll && npm run test:fast-store && npm run test:player-proxy",
     "test:bts-multiplayer": "tsx tests/test-bts-multiplayer.ts",
     "local": "node scripts/local.mjs",
     "ci": "bash scripts/ci.sh",
@@ -33,7 +33,10 @@
     "test:bundle": "npm run build:world-runtime && node scripts/verify-world-runtime-bundle.mjs",
     "test:updater": "node scripts/updater-test.mjs .",
     "test:room-registry": "tsx tests/test-room-registry.ts",
-    "test:outage": "tsx tests/test-outage-resilience.ts"
+    "test:outage": "tsx tests/test-outage-resilience.ts",
+    "test:bridge-poll": "tsx tests/test-bridge-poll.ts",
+    "test:fast-store": "tsx tests/test-fast-store-reads.ts && tsx tests/test-fast-store-flush.ts",
+    "test:player-proxy": "npm run build:world-runtime && tsx tests/test-player-proxy.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

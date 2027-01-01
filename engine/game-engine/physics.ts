@@ -1309,6 +1309,138 @@ export class PhysicsWorld {
     return this.characterGroundProbe(entry.rb, entry.size, entry.height);
   }
 
+  /**
+   * v1.3 PLAYER PROXIES: the world-space normals of the contacts a named
+   * character currently has with FIXED bodies (walls, anchored parts, the
+   * ground), each pointing from the fixed body INTO the character.
+   *
+   * The gamehost's player proxies are kinematic drivers (they push free
+   * parts with unlimited force, which is what makes pushing feel right) and
+   * a kinematic body is not stopped by anything. With these normals the
+   * proxy stops pushing into whatever is fixed - a player pressing into a
+   * wall no longer sends their proxy through it (world-runtime.ts).
+   */
+  namedCharacterContactNormals(id: string): Array<{ x: number; y: number; z: number }> {
+    const col = this.namedCharacters.get(id)?.rb?.collider(0);
+    if (!col || !this.world) return [];
+    const out: Array<{ x: number; y: number; z: number }> = [];
+    this.world.contactPairsWith(col, (other) => {
+      const body = other.parent();
+      if (body && body.bodyType() !== RAPIER.RigidBodyType.Fixed) return; // a free part: pushable
+      this.world!.contactPair(col, other, (manifold, flipped) => {
+        const n = manifold.normal();
+        // The manifold normal points from the pair's FIRST shape to its
+        // second; flipped means the pair was stored the other way round.
+        out.push(flipped ? { x: n.x, y: n.y, z: n.z } : { x: -n.x, y: -n.y, z: -n.z });
+      });
+    });
+    return out;
+  }
+
+  /** Is a FIXED body (a wall, an anchored part, the terrain) within `reach`
+   *  studs in front of a named character along the horizontal direction
+   *  (dx, dz)? Free parts in the way do not count - a character may push
+   *  those. The engine reports no contacts between a kinematic body and a
+   *  fixed one, so the gamehost's player proxies ask this before they push:
+   *  a player pressing into a wall must not send their proxy through it.
+   *  Two short rays: one at the body's centre, one just above its feet. */
+  namedCharacterWallAhead(id: string, dx: number, dz: number, reach: number): boolean {
+    const entry = this.namedCharacters.get(id);
+    if (!entry || !entry.rb || !this.world) return false;
+    const len = Math.hypot(dx, dz);
+    if (!(len > 1e-6) || !(reach > 0)) return false;
+    const p = entry.rb.translation();
+    const half = entry.height / 2;
+    for (const oy of [0, -half + 0.15]) {
+      this._wallRay.origin.x = p.x;
+      this._wallRay.origin.y = p.y + oy;
+      this._wallRay.origin.z = p.z;
+      this._wallRay.dir.x = dx / len;
+      this._wallRay.dir.y = 0;
+      this._wallRay.dir.z = dz / len;
+      let wall = false;
+      // solid=false: a proxy that is already inside a wall must see that wall.
+      this.world.intersectionsWithRay(this._wallRay, reach, false, (hit) => {
+        const body = hit.collider.parent();
+        if (!body || body.bodyType() === RAPIER.RigidBodyType.Fixed) { wall = true; return false; }
+        return true; // a free part: keep looking behind it
+      }, undefined, undefined, undefined, entry.rb);
+      if (wall) return true;
+    }
+    return false;
+  }
+  private _wallRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+
+  /** Would the free part a named character is pushing have room to move
+   *  along (dx, dz) by `distance` studs? False when a FIXED body is in the
+   *  way - a crate against a wall. The gamehost asks this BEFORE a push
+   *  starts: a driver body squeezes a blocked part through whatever blocks
+   *  it, and the squeeze happens before any "it did not move" check can see it. */
+  namedCharacterPushRoom(id: string, dx: number, dz: number, distance: number): boolean {
+    const col = this.namedCharacters.get(id)?.rb?.collider(0);
+    if (!col || !this.world) return true;
+    const len = Math.hypot(dx, dz);
+    if (!(len > 1e-6) || !(distance > 0)) return true;
+    const ux = dx / len, uz = dz / len;
+    let room = true;
+    this.world.contactPairsWith(col, (other) => {
+      if (!room) return;
+      const body = other.parent();
+      if (!body || body.bodyType() === RAPIER.RigidBodyType.Fixed) return;
+      let lateral = false;
+      this.world!.contactPair(col, other, (manifold) => { if (Math.abs(manifold.normal().y) < 0.7) lateral = true; });
+      if (!lateral) return;
+      // The part a little smaller than it is, so resting on the ground does
+      // not count as "something in the way".
+      const shape = shrunkShape(other.shape);
+      if (!shape) return;
+      const t = other.translation(), r = other.rotation();
+      this.world!.intersectionsWithShape({ x: t.x + ux * distance, y: t.y, z: t.z + uz * distance }, r, shape, (hit) => {
+        if (hit.handle === col.handle) return true;
+        const b = hit.parent();
+        if (b && b.bodyType() !== RAPIER.RigidBodyType.Fixed) return true; // another free part: it may move too
+        room = false;
+        return false;
+      }, undefined, undefined, undefined, body);
+    });
+    return room;
+  }
+
+  /** Is a named character in lateral contact with a FREE part (pushing it)? */
+  namedCharacterPushContact(id: string): boolean {
+    const col = this.namedCharacters.get(id)?.rb?.collider(0);
+    if (!col || !this.world) return false;
+    let contact = false;
+    this.world.contactPairsWith(col, (other) => {
+      const body = other.parent();
+      if (!body || body.bodyType() === RAPIER.RigidBodyType.Fixed) return;
+      this.world!.contactPair(col, other, (manifold) => { if (Math.abs(manifold.normal().y) < 0.7) contact = true; });
+    });
+    return contact;
+  }
+
+  /** Is a named character pushing (dirX, dirZ = the push, studs/s) a FREE
+   *  part that is not getting out of the way - it is blocked, typically
+   *  against a wall? True when a part in lateral contact moves along the
+   *  push at less than a fifth of the push speed. A kinematic driver would
+   *  otherwise squeeze such a part through whatever blocks it. */
+  namedCharacterPushBlocked(id: string, dirX: number, dirZ: number): boolean {
+    const col = this.namedCharacters.get(id)?.rb?.collider(0);
+    const speed2 = dirX * dirX + dirZ * dirZ;
+    if (!col || !this.world || speed2 < 1e-6) return false;
+    let blocked = false;
+    this.world.contactPairsWith(col, (other) => {
+      const body = other.parent();
+      if (!body || body.bodyType() === RAPIER.RigidBodyType.Fixed) return;
+      this.world!.contactPair(col, other, (manifold) => {
+        if (Math.abs(manifold.normal().y) >= 0.7) return; // standing on it, not pushing it
+        const v = body.linvel();
+        if (v.x * dirX + v.z * dirZ < 0.2 * speed2) blocked = true;
+      });
+    });
+    return blocked;
+  }
+
   removeCharacterBody() {
     this._charGen++;
     if (this.characterRB && this.world) this.world.removeRigidBody(this.characterRB);
@@ -2311,4 +2443,14 @@ export function aabbOverlap(a: AABB, b: AABB): boolean {
     a.minY <= b.maxY && a.maxY >= b.minY &&
     a.minZ <= b.maxZ && a.maxZ >= b.minZ
   );
+}
+
+/** A copy of a part's shape at 95 % (blocks and balls; null for other shapes), see namedCharacterPushRoom. */
+function shrunkShape(shape: RAPIER.Shape): RAPIER.Shape | null {
+  if (shape instanceof RAPIER.Cuboid) {
+    const h = shape.halfExtents;
+    return new RAPIER.Cuboid(h.x * 0.95, h.y * 0.95, h.z * 0.95);
+  }
+  if (shape instanceof RAPIER.Ball) return new RAPIER.Ball(shape.radius * 0.95);
+  return null;
 }

@@ -52,12 +52,15 @@ import url from "node:url";
 import http from "node:http";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
-import { spawn, execSync } from "node:child_process";
+import { spawn, execSync, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const BRIDGE_VERSION = "1.2.4";
-const CAPS = ["tx", "gzip", "verify", "sha256"];
+// "ack": this bridge confirms every delivered job (see pollOnce) so the
+// server can hand an unconfirmed job to the next poll instead of waiting
+// for the job timeout.
+const CAPS = ["tx", "gzip", "verify", "sha256", "ack"];
 
 // .env loader (no dotenv dependency)
 function loadDotEnv() {
@@ -78,7 +81,13 @@ loadDotEnv();
 const RENDER_URL = (process.env.RENDER_URL || "").replace(/\/$/, "");
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || "";
 const STORAGE_DIR = process.env.STORAGE_DIR || path.join(__dirname, "wb-storage");
-const POLL_TIMEOUT_MS = 30_000;
+// Must exceed the server's long-poll hold (25 s, render-bridge.ts) by a wide
+// margin. It used to equal it (30 s), so every IDLE poll ended in the laptop
+// giving up first ("poll error ... The operation was aborted due to timeout").
+const POLL_TIMEOUT_MS = 40_000;
+// How long the receipt confirmation (see pollOnce) may take. The server
+// gives up waiting for it after 5 s too (BRIDGE_ACK_TIMEOUT_MS there).
+const ACK_TIMEOUT_MS = 5_000;
 const STATUS_PORT = parseInt(process.env.WB_STATUS_PORT || "7878", 10);
 const POLL_IDLE_GAP_MS = parseInt(process.env.BRIDGE_POLL_IDLE_GAP_MS || "200", 10);
 const POLL_BATCH_MAX = parseInt(process.env.BRIDGE_POLL_BATCH_MAX || "8", 10);
@@ -216,6 +225,70 @@ const SCHEMA_FILE = path.join(__dirname, "prisma", "schema.prisma");
 // (db.bat -> RESET) must also forget that the schema was synced.
 let SCHEMA_HASH_FILE = null;
 
+/** Is the process with this pid a Postgres server? (A stale postmaster.pid
+ *  whose pid Windows has since given to another program must not get us to
+ *  stop that program.) Unknown when the check itself cannot run. */
+function isPostgresProcess(pid) {
+  try {
+    if (process.platform === "win32") {
+      const out = execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+      if (/postgres\.exe/i.test(out)) return true;
+      if (/INFO: No tasks/i.test(out)) return false;
+    } else {
+      const out = execFileSync("ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+      if (out) return /^postgres/i.test(out);
+    }
+  } catch { /* fall through */ }
+  return null;
+}
+
+/** The platform package embedded-postgres loads its binaries from. */
+function embeddedPackage() {
+  const arch = process.arch;
+  if (process.platform === "win32") return "@embedded-postgres/windows-x64";
+  if (process.platform === "darwin") return arch === "arm64" ? "@embedded-postgres/darwin-arm64" : "@embedded-postgres/darwin-x64";
+  const linux = { arm64: "linux-arm64", arm: "linux-arm", ia32: "linux-ia32", ppc64: "linux-ppc64", x64: "linux-x64" }[arch];
+  if (!linux) throw new Error(`Unsupported arch "${arch}" for platform linux`);
+  return `@embedded-postgres/${linux}`;
+}
+
+/** Stop a Postgres server an earlier bridge run left on our data directory.
+ *  embedded-postgres's own stop() only acts on a server IT started, so the
+ *  orphan is stopped with pg_ctl, which reads the data directory's own
+ *  postmaster.pid. Returns a description of what happened (for the log). */
+async function stopOrphanPostgres() {
+  const pidFile = path.join(PG_DATA_DIR, "postmaster.pid");
+  if (!fs.existsSync(pidFile)) return "no earlier server";
+  const first = (() => { try { return fs.readFileSync(pidFile, "utf8").split(/\r?\n/)[0].trim(); } catch { return ""; } })();
+  const pid = Number(first);
+  let alive = false;
+  try { if (Number.isInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true; } } catch { alive = false; }
+  if (!alive) {
+    // A stale lock file (the machine was restarted): Postgres would still
+    // refuse to start on it until it has looked at it itself.
+    return "stale lock file only";
+  }
+  const isOurs = isPostgresProcess(pid);
+  if (isOurs === false) {
+    // The pid belongs to another program now: the lock file is stale.
+    try { fs.unlinkSync(pidFile); return "stale lock file removed (pid " + pid + " is not Postgres)"; } catch { return "stale lock file could not be removed"; }
+  }
+  let pgCtl;
+  try {
+    ({ pg_ctl: pgCtl } = await import(embeddedPackage()));
+  } catch (e) {
+    return `pg_ctl not available (${String(e?.message || e).split("\n")[0]})`;
+  }
+  warn(`a Postgres server from an earlier bridge run is still running (pid ${pid}) - stopping it first…`);
+  try {
+    execFileSync(pgCtl, ["stop", "-D", PG_DATA_DIR, "-m", "fast", "-w", "-t", "60"], { encoding: "utf8", timeout: 90_000, stdio: ["ignore", "pipe", "pipe"] });
+    return "stopped the earlier Postgres server";
+  } catch (e) {
+    const detail = String(e?.stderr || e?.message || e).split("\n").filter(Boolean).join(" ").slice(0, 200);
+    return `could not stop the earlier Postgres server (pid ${pid}): ${detail}`;
+  }
+}
+
 async function bootDatabase() {
   if (!USE_EMBEDDED_PG) {
     log("USE_EMBEDDED_PG=0 - using external DATABASE_URL, skipping embedded Postgres boot");
@@ -245,6 +318,14 @@ async function bootDatabase() {
     log(`initialising local Postgres cluster at ${PG_DATA_DIR} (first run only)…`);
     await pg.initialise();
   }
+  // A bridge that was killed without stopping its Postgres (the updater
+  // restarting it, taskkill /f, a crash, a closed window) leaves that server
+  // running as an orphan. Windows then refuses a second server on the same
+  // data directory ("pre-existing shared memory block is still in use") and
+  // retrying never helps - only rebooting the machine did. Stop the orphan
+  // first: a server on OUR data directory is ours.
+  const stopped = await stopOrphanPostgres();
+  log(`earlier Postgres: ${stopped}`);
   log(`starting local Postgres on 127.0.0.1:${PG_PORT} (data: ${PG_DATA_DIR})`);
   // After an unclean stop (power loss, taskkill /f) Windows can keep the
   // old shared-memory block for a few seconds and Postgres refuses to
@@ -259,7 +340,12 @@ async function bootDatabase() {
       break;
     } catch (e) {
       const msg = String(e?.message || e);
-      if (!/shared memory|address already in use|pre-existing/i.test(msg) || attempt === 10) throw e;
+      if (!/shared memory|address already in use|pre-existing/i.test(msg) || attempt === 10) {
+        if (/shared memory|pre-existing/i.test(msg)) {
+          throw new Error(`${msg.split("\n")[0]}\n  A Postgres server is still running on this data directory and could not be stopped (${stopped}).\n  End every postgres.exe in Task Manager (or restart the machine), then start the bridge again.`);
+        }
+        throw e;
+      }
       warn(`Postgres not ready yet (${msg.split("\n")[0]}), retry ${attempt}/10 in 3 s…`);
       await sleep(3000);
     }
@@ -512,6 +598,24 @@ async function pollOnce() {
   else if (body?.jobId) jobs = [body];
   if (jobs.length === 0) return;
 
+  // Confirm receipt BEFORE the work starts. The server keeps an unconfirmed
+  // job for only a few seconds and then hands it to the next poll, so a poll
+  // answer that went missing no longer stalls that job for a whole minute.
+  // If the confirmation itself cannot be delivered the jobs are left alone:
+  // the server will send them again, and nothing is ever run twice.
+  try {
+    const res = await bridgeFetch(`/__bridge/ack`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobIds: jobs.map((j) => j.jobId) }),
+      signal: AbortSignal.timeout(ACK_TIMEOUT_MS),
+    });
+    if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
+  } catch (e) {
+    log(`  receipt for ${jobs.length} job(s) not confirmed (${e.message}) - the server will send them again`);
+    return;
+  }
+
   const runners = [];
   let active = 0;
   for (const job of jobs) {
@@ -762,18 +866,29 @@ async function main() {
   }
 
   let backoff = 0;
+  let unreachableFor = 0; // seconds since the server last answered (0 = it answers)
   while (!exiting) {
     pollAlive = true;
     try {
       await pollOnce();
       backoff = 0; pollBackoff = 0;
       stats.polls++;
+      if (unreachableFor > 0) {
+        log(`✓ the WeildBuild server answers again (after ${unreachableFor} s)`);
+        unreachableFor = 0;
+        stats.lastError = "";
+      }
     } catch (e) {
+      const message = String(e.message || e);
       backoff = Math.min((backoff || 1) * 2, 15_000);
       pollBackoff = backoff;
-      stats.lastError = String(e.message || e);
-      console.error(`poll error, retry in ${backoff}ms: ${e.message}`);
+      stats.lastError = message;
+      // Say what is happening in plain words, once per minute while it lasts.
+      if (unreachableFor === 0 || unreachableFor % 60 === 0) {
+        warn(`waiting for the WeildBuild server to answer (${message.split("\n")[0]}) - retrying every ${Math.round(backoff / 1000)} s, it catches up on its own`);
+      }
       await sleep(backoff);
+      unreachableFor += Math.max(1, Math.round(backoff / 1000));
     }
   }
 }

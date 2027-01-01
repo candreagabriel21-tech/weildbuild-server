@@ -45,7 +45,7 @@
 //   →  { t: 'init', studioState, maxPlayers }
 //     { t: 'playerJoin', socketId, username }
 //     { t: 'playerLeave', socketId }
-//     { t: 'pstate', socketId, x, y, z, yaw, walking, jumping, sprint }
+//     { t: 'pstate', socketId, x, y, z, yaw, walking, jumping, sprint, vx?, vy?, vz? }
 //         (v6.2.6: the 0.25 s client state report - replaces 'input')
 //     { t: 'input', socketId, ... }   (LEGACY - accepted + ignored)
 //     { t: 'click', socketId, partId }
@@ -63,6 +63,7 @@
 // sibling exists, so STANDALONE deploys (server folder alone) still build.
 
 import { parentPort } from 'node:worker_threads';
+import { measureReportSpeed, proxyVelocity, readReportVelocity } from './player-proxy';
 
 // Browser-API polyfills (BEFORE the platform imports)
 // The WeildCode engine drives itself with requestAnimationFrame; in a
@@ -109,6 +110,30 @@ interface RuntimePlayer {
   respawnGraceUntil: number;
   /** Consecutive rejected reports (light-check strikes - diagnostics). */
   strikes: number;
+  /** simClock time of the last accepted report, and the player's speed
+   *  measured between the last two (player-proxy.ts: how the proxy follows
+   *  the player without ramming each new report position). */
+  reportAt: number;
+  reportSpeed: number;
+  hasReportSpeed: boolean;
+  /** The proxy was pushing a part that did not move (it is blocked - a
+   *  crate against a wall): the push stays off until the part moves again. */
+  pushBlocked: boolean;
+  /** The proxy was in contact with a free part on the last step: the first
+   *  contact step never counts as blocked (the part reacts one step later). */
+  pushContact: boolean;
+  /** Horizontal velocity the proxy was driven at last step (studs/s): the
+   *  reference for "is the pushed part keeping up". */
+  proxyVx: number;
+  proxyVz: number;
+  /** Velocity from the last accepted report (studs/s; hasReportVel is false
+   *  for clients that do not send one): vx/vz is the horizontal velocity the
+   *  player TRIES to move at (a pushing player's actual velocity is zero),
+   *  vy their vertical velocity. */
+  vx: number;
+  vy: number;
+  vz: number;
+  hasReportVel: boolean;
   /** Part ids currently touched (when_touched re-arm). */
   touched: Set<string>;
   // v7: rule-driven per-player state
@@ -123,6 +148,8 @@ interface RuntimePlayer {
 }
 
 const SIM_HZ = 30;
+/** Largest horizontal speed of a player proxy (studs/s). */
+const PROXY_MAX_STUDS_PER_S = 30;
 // Parts + player entries stream in DELTA snapshots at 30 Hz. Player
 // entries only actually change when a client report lands (v1.3: up to
 // 20 Hz per player - reports fire on movement, capped at one per 0.05 s,
@@ -387,18 +414,28 @@ async function main(): Promise<void> {
       pendingTp: slot, // the joiner's local body teleports to its slot
       respawnGraceUntil: 0,
       strikes: 0,
+      reportAt: simClock,
+      reportSpeed: 0,
+      hasReportSpeed: false,
+      pushBlocked: false,
+      pushContact: false,
+      proxyVx: 0,
+      proxyVz: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      hasReportVel: false,
       touched: new Set(),
       speed: 0, // 0 = the client default (CHAR_WALK_SPEED)
     });
     pushStats(players.get(socketId)!);
-    // v6.3.0 PLAYER COLLISIONS: a kinematic cannon Body per player. The
-    // owning client still drives its character's transform (the 0.25 s
-    // report sets p.x/y/z); we mirror that into a kinematic body so the
-    // contact solver sees "an infinite-mass body slid into this dynamic
-    // part" and pushes the part away - the user's "I walked into a ball
-    // and nothing happened" report. Gravity worked (baseplate fell,
-    // character fell after it), but the ball never moved because there
-    // was no server-side player body at all.
+    // v6.3.0 PLAYER COLLISIONS: a kinematic body per player. The owning
+    // client still drives its character's transform (the reports set
+    // p.x/y/z); we mirror that into a body so the contact solver sees "an
+    // infinite-mass body slid into this dynamic part" and pushes the part
+    // away - the user's "I walked into a ball and nothing happened" report.
+    // v1.3: player-proxy.ts keeps that body on the player's own motion and
+    // never lets it push into a wall (namedCharacterContactNormals).
     try {
       world.addNamedCharacterBody(socketId, slot, {
         size: { x: playerHalfW * 2, y: playerHeight, z: playerHalfD * 2 },
@@ -440,6 +477,20 @@ async function main(): Promise<void> {
       return;
     }
     p.strikes = 0;
+    // How fast the player really moves (before the position is overwritten),
+    // and how fast they say they are moving (player-proxy.ts).
+    p.reportSpeed = measureReportSpeed(p, { x, y, z }, simClock);
+    p.hasReportSpeed = true;
+    const vel = readReportVelocity(m);
+    if (vel) {
+      p.vx = vel.x;
+      p.vy = vel.y;
+      p.vz = vel.z;
+      p.hasReportVel = true;
+    } else {
+      p.hasReportVel = false;
+    }
+    p.reportAt = simClock;
     p.x = x;
     p.y = y;
     p.z = z;
@@ -914,39 +965,52 @@ async function main(): Promise<void> {
       }
     }
 
-    // 1b. v6.3.0 PLAYER COLLISIONS: drive each player's kinematic cannon
-    //     body to follow its last accepted report. cannon-es integrates
-    //     the body's position from body.velocity each step, so we set
-    //     velocity = (target - body.position) / dt - this is what the
-    //     contact solver uses to impart an impulse to parts the player
-    //     walks INTO. Teleports/respawns already snapped the body via
-    //     teleportNamedCharacterBody, so deltas here are always small
-    //     (we clamp as a rail anyway in case a glitch landed the body
-    //     far from the report).
+    // 1b. v6.3.0 PLAYER COLLISIONS: drive each player's kinematic body to
+    //     follow its last accepted report. The body integrates its
+    //     position from body.velocity each step, and the contact solver
+    //     uses that velocity to impart an impulse to parts the player
+    //     walks INTO - which is why it must be the player's real speed
+    //     (player-proxy.ts), not a burst. Teleports/respawns snap the
+    //     body via teleportNamedCharacterBody, so deltas stay small (the
+    //     safety clamp in proxyVelocity covers a glitch anyway).
     for (const p of players.values()) {
       const body = world.getNamedCharacterBody(p.socketId);
       if (!body) continue;
       // The pill body center is feet + height/2 (matches
       // createCharacterPillBody's body.position.set(spawn.x, spawn.y + H/2, ...)).
-      const targetY = p.y + playerHeight / 2;
-      const dx = p.x - body.position.x;
-      const dy = targetY - body.position.y;
-      const dz = p.z - body.position.z;
-      // A walking player moves ~5 studs/s; clamp anything bigger so a
-      // missed teleport (or any >30 studs/s delta) doesn't slingshot
-      // the parts around the body across the map. Sprint is ~7, jump
-      // peaks ~7, terminal fall is 50 - 30 is comfortably above all
-      // legitimate motion.
-      const maxV = 30;
-      let vx = dx / dt;
-      let vy = dy / dt;
-      let vz = dz / dt;
-      const vMag = Math.sqrt(vx * vx + vy * vy + vz * vz);
-      if (vMag > maxV) {
-        const s = maxV / vMag;
-        vx *= s; vy *= s; vz *= s;
+      // player-proxy.ts: the proxy moves with the player's own motion -
+      // their intended velocity plus a gentle correction onto their
+      // reported position - so a free crate is pushed steadily instead of
+      // being rammed at the 30 studs/s clamp several times a second. The
+      // proxy is never allowed to push into a wall: the engine's contacts
+      // say when the player is pressing against something fixed, and a
+      // pushed part that will not move (a crate against a wall) blocks the
+      // push too - a driver body would otherwise squeeze it through.
+      const pressing = p.hasReportVel && Math.hypot(p.vx, p.vz) >= 1;
+      const walls = world.namedCharacterContactNormals(p.socketId);
+      if (pressing && world.namedCharacterWallAhead(p.socketId, p.vx, p.vz, 2.5)) {
+        const planar = Math.hypot(p.vx, p.vz);
+        walls.push({ x: -p.vx / planar, y: 0, z: -p.vz / planar }); // a wall ahead: like the blocked part below
       }
-      body.velocity.set(vx, vy, vz);
+      if (pressing && (p.pushBlocked || !world.namedCharacterPushRoom(p.socketId, p.vx, p.vz, 0.6))) {
+        const planar = Math.hypot(p.vx, p.vz);
+        walls.push({ x: -p.vx / planar, y: 0, z: -p.vz / planar }); // a blocked part: like a wall ahead
+      }
+      const v = proxyVelocity(
+        body,
+        { x: p.x, y: p.y, z: p.z, reportAt: p.reportAt, speed: p.reportSpeed, hasSpeed: p.hasReportSpeed, vx: p.vx, vy: p.vy, vz: p.vz, hasVel: p.hasReportVel },
+        playerHeight,
+        dt,
+        walls,
+      );
+      // The proxy never moves faster than the old safety clamp: at 30 steps a
+      // second that is at most one stud a step, so it cannot tunnel into a
+      // part (a kinematic body deep inside a crate makes the solver eject
+      // the crate the shortest way - towards the player).
+      { const hs = Math.hypot(v.x, v.z); if (hs > PROXY_MAX_STUDS_PER_S) { v.x *= PROXY_MAX_STUDS_PER_S / hs; v.z *= PROXY_MAX_STUDS_PER_S / hs; } }
+      p.proxyVx = v.x;
+      p.proxyVz = v.z;
+      body.velocity.set(v.x, v.y, v.z);
       // While dying the player's local body is in the death animation -
       // hold the kinematic body still at the death spot so it doesn't
       // keep shoving parts around a corpse (the authority owns the
@@ -957,6 +1021,19 @@ async function main(): Promise<void> {
 
     // 2. World physics: every part, terrain, trees, joints, movers.
     world.step(dt);
+
+    // 2a. Did each pushing proxy's part actually move? A part that did not
+    //     is blocked (a crate against a wall): from the next step on, the
+    //     proxy stops pushing it - a driver body would otherwise squeeze it
+    //     through whatever blocks it.
+    for (const p of players.values()) {
+      const pressing = p.hasReportVel && Math.hypot(p.vx, p.vz) >= 1;
+      const contact = pressing && world.namedCharacterPushContact(p.socketId);
+      // One contact step of grace: a free part only shows its reaction on
+      // the step after it was first touched.
+      p.pushBlocked = contact && p.pushContact && world.namedCharacterPushBlocked(p.socketId, p.proxyVx, p.proxyVz);
+      p.pushContact = contact;
+    }
 
     // 3. Body-mover/anchored sync + when_touched('parts') + void cleanup:
     //    the same housekeeping PhysicsSimulation does on the client.

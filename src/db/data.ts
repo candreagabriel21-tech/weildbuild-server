@@ -353,6 +353,7 @@ export async function updateGameRecord(gameId: string, updates: any) {
   }
 }
 
+/** Fire-and-forget by design (callers do not await it): swallows every error. */
 export async function incrementGamePlays(gameId: string) {
   try {
     await prisma.game.update({ where: { id: gameId }, data: { plays: { increment: 1 } } });

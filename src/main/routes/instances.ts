@@ -83,8 +83,10 @@ instancesRouter.post("/join", safeHandler(async (req, res) => {
     return res.status(503).json({ error: error || "No game servers available" });
   }
 
-  // Count a play when the player gets a fresh instance placement
-  await incrementGamePlays(gameId);
+  // Count a play when the player gets a fresh instance placement. Never
+  // awaited: a statistics counter must not hold a join hostage to the
+  // database (a slow laptop used to stall every join here for up to a minute).
+  void incrementGamePlays(gameId);
 
   // Pass the caller's own ticket through so the client can connect to the
   // game host with the SAME token (hosts verify it locally with AUTH_SECRET).

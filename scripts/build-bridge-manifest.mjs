@@ -70,6 +70,8 @@ const manifest = {
     "stop-bridge.bat",
     "run-install.bat",
     "start-weildbuild-bridge.vbs",
+    // An empty stray file an earlier delivery of ours shipped by accident.
+    "=18.0.0",
   ],
 };
 fs.writeFileSync(path.join(root, "bridge-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
