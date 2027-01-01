@@ -1,6 +1,6 @@
 // WeildBuild Main, auth middleware (Express port of security.ts)
 import { Request, Response, NextFunction, RequestHandler } from "express";
-import { verifySession } from "../db/sessions";
+import { verifySession, SessionCheckUnavailable } from "../db/sessions";
 import { getUser } from "../db/users";
 import { validateOrigin } from "../shared/http";
 
@@ -18,19 +18,37 @@ export function extractToken(req: Request): string | undefined {
   return undefined;
 }
 
-/** Attach req.authUser if a valid session is present. */
+/** Attach req.authUser if a valid session is present.
+ *  req.authCheckFailed is set when the session could not be LOOKED UP
+ *  (database unreachable): the request is treated as anonymous for optional
+ *  reads, and requireAuth() answers 503 instead of 401 - a player is never
+ *  told "not logged in" because the server had a bad moment. */
 export const attachUser: RequestHandler = async (req, _res, next) => {
   (req as any).authUser = null;
+  (req as any).authCheckFailed = false;
   const token = extractToken(req);
   if (token) {
-    const username = await verifySession(token);
-    if (username) (req as any).authUser = username;
+    try {
+      const username = await verifySession(token);
+      if (username) (req as any).authUser = username;
+    } catch (e) {
+      if (e instanceof SessionCheckUnavailable) (req as any).authCheckFailed = true;
+    }
   }
   next();
 };
 
 /** Require a logged-in user. */
 export async function requireAuth(req: Request, res: Response): Promise<string | null> {
+  if ((req as any).authCheckFailed) {
+    // The session exists but could not be checked. 401 would make clients
+    // drop their login; 503 tells them to keep it and retry.
+    res.status(503).json({
+      error: "Your login could not be checked just now (the server can't reach its database). You are still signed in - please try again in a moment.",
+      code: "session_check_unavailable",
+    });
+    return null;
+  }
   const username = (req as any).authUser as string | null;
   if (!username) {
     res.status(401).json({ error: "Authentication required. Please log in." });

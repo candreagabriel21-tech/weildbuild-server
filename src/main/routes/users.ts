@@ -43,7 +43,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
   // Search users, public endpoint, rate limited
   if (searchQuery) {
     const rl = await requireRateLimit("general_api", clientIp(req));
-    if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+    if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
     const results = await searchUsers(searchQuery);
     return res.json(results.map((u: any) => publicProfile(u, (req as any).authUser)));
@@ -52,7 +52,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
   // KEY-PROTOCOL: Look up user by Object Key (USER-1, USER-2, etc.)
   if (userKey) {
     const rl = await requireRateLimit("general_api", clientIp(req));
-    if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+    if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
     const user = await getUserByKey(userKey);
     if (!user) return res.status(404).json({ error: "User not found" });
@@ -62,7 +62,7 @@ usersRouter.get("/", safeHandler(async (req, res) => {
   // Get specific user, public profile, rate limited
   if (username) {
     const rl = await requireRateLimit("general_api", clientIp(req));
-    if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+    if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
     const user = await getUser(username);
     if (!user) return res.status(404).json({ error: "User not found" });
@@ -97,7 +97,7 @@ usersRouter.put("/", safeHandler(async (req, res) => {
 
   // Rate limit
   const rl = await requireRateLimit("update_user", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   // Validate with Zod
   const parsed = validateBody(updateUserSchema, req.body, res);

@@ -37,7 +37,7 @@ instancesRouter.post("/join", safeHandler(async (req, res) => {
   if (!username) return;
 
   const rl = await requireRateLimit("join_instance", username);
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   const parsed = validateBody(joinSchema, req.body, res);
   if ("error" in parsed) return;

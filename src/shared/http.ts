@@ -78,7 +78,15 @@ export function safeHandler(fn: (req: Request, res: Response) => Promise<unknown
       await fn(req, res);
     } catch (e) {
       const { status, message, code } = describeError(e);
-      console.error(`[API Error] ${req.method} ${req.baseUrl || ""}${req.path} -> ${status} ${code}:`, e instanceof Error ? e.stack || e.message : e);
+      const where = `${req.method} ${req.baseUrl || ""}${req.path}`;
+      if (status >= 500 && code === "internal_error") {
+        // Unexpected: keep the stack.
+        console.error(`[API Error] ${where} -> ${status} ${code}:`, e instanceof Error ? e.stack || e.message : e);
+      } else if (status >= 500) {
+        // Known conditions (database offline / timeout, session check unavailable):
+        // one line, no stack - these are reported to the player, not a bug to trace.
+        console.warn(`[API] ${where} -> ${status} ${code}`);
+      }
       if (!res.headersSent) {
         res.status(status).json({ error: message, code });
       }

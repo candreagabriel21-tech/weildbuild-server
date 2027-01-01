@@ -62,7 +62,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 // are fetched. If unauthenticated, notifications is [].
 bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   // 1. Version gate (mirrors GET /version)
   let version: any;
@@ -88,17 +88,28 @@ bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
   // No DB hit if there's no token; verifySession is the only cost.
   let username: string | null = null;
   let user: any = null;
+  // verifySession answers "valid", "definitely gone" or (by throwing) "could
+  // not check". Only the second one may log a player out: an unreachable
+  // database is reported as authenticated: null, and the client keeps the
+  // login it has saved (the heartbeat re-checks it later).
+  let sessionKnown = true;
   const token = extractToken(req);
   if (token) {
     try {
       username = await verifySession(token);
-      if (username) {
+    } catch {
+      sessionKnown = false;
+      username = null;
+    }
+    if (username) {
+      // The session is valid even if the profile row can't be read right now;
+      // the client falls back to its cached profile.
+      try {
         const fullUser = await getUser(username);
         if (fullUser) user = stripSensitiveFields(fullUser);
+      } catch {
+        user = null;
       }
-    } catch {
-      // Bad token / DB error - treat as logged out, do not 401.
-      username = null; user = null;
     }
   }
 
@@ -138,8 +149,9 @@ bootstrapRouter.get("/", safeHandler(async (req: Request, res: Response) => {
     service: "weildbuild-main",
     version: SERVER_VERSION,
     timestamp: new Date().toISOString(),
-    // Session
-    authenticated: !!user,
+    // Session. `authenticated` is null when the check could not be made:
+    // the client must treat that as "unknown, keep the saved login".
+    authenticated: sessionKnown ? !!username : null,
     user,
     // Version gate (merged with the top-level service info so the
     // client can stop calling GET /version separately)

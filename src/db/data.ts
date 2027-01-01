@@ -177,15 +177,16 @@ export async function getGame(gameId: string) {
   }
 }
 
+/** Every public game, newest first (light rows: no world blobs).
+ *  THROWS when the list cannot be read (database unreachable). The old
+ *  version swallowed the error and answered an empty list, so an outage
+ *  looked exactly like "nobody has published anything" - the lobby said
+ *  "No games yet!" and nobody could tell why. Callers report the failure. */
 export async function getAllGames() {
-  try {
-    const rows = await prisma.game.findMany({ orderBy: { created: "desc" } });
-    // v1.1: light list - no world blobs, no studioState, no primitives.
-    // The lobby only needs name/desc/creator/plays/thumbnail/flags.
-    return rows.map((r) => flattenGame(r));
-  } catch {
-    return [];
-  }
+  const rows = await prisma.game.findMany({ orderBy: { created: "desc" } });
+  // v1.1: light list - no world blobs, no studioState, no primitives.
+  // The lobby only needs name/desc/creator/plays/thumbnail/flags.
+  return rows.map((r) => flattenGame(r));
 }
 
 const GAME_TOP_LEVEL_FIELDS = ["name", "description", "creator", "plays", "id"];

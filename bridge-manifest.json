@@ -1,12 +1,22 @@
 {
   "format": 1,
   "bridgeVersion": "1.2.4",
-  "generatedAt": "2026-12-30T01:35:37.550Z",
+  "generatedAt": "2027-01-01T15:40:25.743Z",
   "files": [
+    {
+      "path": "=18.0.0",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
     {
       "path": "DEPLOY.md",
       "sha256": "b866c2931b60f6fd6dc4a73122cc1a13c2a823449bce726129a7017f36e155e1",
       "bytes": 11748
+    },
+    {
+      "path": "README-1.2.4.md",
+      "sha256": "a55566b8bef9bdd6b9f90b7b6268e5448c5cd3b14873813021136a8ba87a11d0",
+      "bytes": 2221
     },
     {
       "path": "README.md",
@@ -400,8 +410,8 @@
     },
     {
       "path": "package.json",
-      "sha256": "37895e9a38e528a075101f522d2b3dfe71066f805da25b64b7fb01b02c31cd64",
-      "bytes": 4140
+      "sha256": "f21e240f66b49d574114538ae5f90e49af96217c258f33f8a3b951935b0cfff5",
+      "bytes": 4312
     },
     {
       "path": "platform-patches/PATCHES.md",
@@ -459,6 +469,11 @@
       "bytes": 7296
     },
     {
+      "path": "scripts/test-admin.mjs",
+      "sha256": "4755274aceffa3dd6ee3bb03ac9e98c155362c5b4c9b6ae8f5b20830b3b57a22",
+      "bytes": 963
+    },
+    {
       "path": "scripts/test-bridge-upgrade.mjs",
       "sha256": "fe7a53399c3a108f89b881670097b9d48ec2d51f33ff32b68750aad963aa94f2",
       "bytes": 4477
@@ -510,8 +525,8 @@
     },
     {
       "path": "src/db/data.ts",
-      "sha256": "df4242f81da81faf420a4991c17888864d4ad8d3df14f36c6c569ad6f858bd42",
-      "bytes": 27564
+      "sha256": "7afaf31c573e13ab6375b051c3892b845c62b3fb825f4bb45e5498de95bd1a30",
+      "bytes": 28021
     },
     {
       "path": "src/db/ensure.ts",
@@ -520,18 +535,23 @@
     },
     {
       "path": "src/db/instances.ts",
-      "sha256": "8290d2dd2a849fcf0730f31f9e5e5b8b9efc7762ec9dec89001bc6fd72967ccf",
-      "bytes": 14244
+      "sha256": "20d5d3091dea8873a9134ebaca0790cc7a7a5b78a8b1b59b9628dab4a66b4bf2",
+      "bytes": 8174
     },
     {
       "path": "src/db/ratelimits.ts",
-      "sha256": "c31616db6cadf5e3617c829fc9f8d1d420a6483922f8a6bd1be7a20bed72250b",
-      "bytes": 2149
+      "sha256": "06005d1ee8e090ea90991bb8dc5589308d3763aca8ab07ff88f2a3dfd06cc570",
+      "bytes": 3818
+    },
+    {
+      "path": "src/db/room-registry.ts",
+      "sha256": "df6ef4f956f17fc0014f77307ff455d7167c95113bb7b1c032e43831859aa8b6",
+      "bytes": 14200
     },
     {
       "path": "src/db/sessions.ts",
-      "sha256": "b5ba7ca7b45fe8223bfce2381f430bda0e192a9b1defa375276b961f7e7456aa",
-      "bytes": 5546
+      "sha256": "00f235d65447c043f18f5939a07c75d8b4929460847d59fde990b2724ff5c461",
+      "bytes": 7227
     },
     {
       "path": "src/db/settings.ts",
@@ -550,13 +570,13 @@
     },
     {
       "path": "src/gamehost/index.ts",
-      "sha256": "b506466363981fc5e7843a56a1e16db189c208d54e3bce9c839de1e2fe0345be",
-      "bytes": 38842
+      "sha256": "f2ff7afd71c1fea1e13083405ff689fef8b2e7fd06d8eba4237dce863dd1a7e1",
+      "bytes": 40122
     },
     {
       "path": "src/gamehost/instances.ts",
-      "sha256": "9dd06edad2d1e65170fb1bc035a282c095afe777c21a590cbd7be372d30b7bbe",
-      "bytes": 7796
+      "sha256": "51317922b7e771583bb774e8f015ed722340ffc97ab503d1abbb6ed45b4b72cb",
+      "bytes": 8107
     },
     {
       "path": "src/gamehost/runtime/world-runtime.ts",
@@ -570,43 +590,43 @@
     },
     {
       "path": "src/main/index.ts",
-      "sha256": "b571a21337863c725e04a1463f63db7a38aa2fb98117a86de395f1649150cec6",
-      "bytes": 8956
+      "sha256": "4e776394764774542f0d70555c801674256640677e741206f2e2d5da6ed7e7ef",
+      "bytes": 9413
     },
     {
       "path": "src/main/middleware.ts",
-      "sha256": "61e12ab98c1af937cda7511100766a6fab5ec4b24f49aa67518b64e6bcc6bf88",
-      "bytes": 3194
+      "sha256": "b33aee25c79374f399b0825bebd41910806330e571c8f07367249860ce251669",
+      "bytes": 4092
     },
     {
       "path": "src/main/routes/admin.ts",
-      "sha256": "66345dbd38b098c9797b243c15b756a76bcf45226a1488afa8424221a22e3efb",
-      "bytes": 28342
+      "sha256": "58624b1e6df44544b516adc68f0e7f962e649ffc2cea22afd1d74618a952f615",
+      "bytes": 28411
     },
     {
       "path": "src/main/routes/auth.ts",
-      "sha256": "f69a6dfac7d50f660516774e4a9f4bfc7429443d2b56b471e42a4333eedbb8c2",
-      "bytes": 9784
+      "sha256": "5a721a1d4c748f7c0d7fc681f8df5929db231e262c59d644bc962e2ac588c730",
+      "bytes": 10624
     },
     {
       "path": "src/main/routes/bootstrap.ts",
-      "sha256": "0b397e629ae808b1180fd5f88d1c49e277161b9800d1ad320aaf907d0189ddeb",
-      "bytes": 6772
+      "sha256": "c56ad9dd095752bb61f5783fe2c37d857322084c7a2b5be4befeee02e0eab698",
+      "bytes": 7398
     },
     {
       "path": "src/main/routes/friends.ts",
-      "sha256": "131beea2e2066e878d9765144e790908e441382afb6e0ca60122149c39cc3ac6",
-      "bytes": 11541
+      "sha256": "ec0cd03600473677c4a113ddaa3f263fa6638c02a45243db3eb1390fa5584eb5",
+      "bytes": 11604
     },
     {
       "path": "src/main/routes/games.ts",
-      "sha256": "5685fbea089711d61d06b01132599bfe28983aebe9d5f8c15ead5e8495b7b1c1",
-      "bytes": 11979
+      "sha256": "07596ff0079321efbde87d395313230ec66146e6466d6d2b1d10556efbe7286a",
+      "bytes": 12063
     },
     {
       "path": "src/main/routes/instances.ts",
-      "sha256": "c97cfddaf1448b96a1a1594bc45e22a6ee297b14acb8543c8a0ff5bb07810aeb",
-      "bytes": 6268
+      "sha256": "6e7648985557a9c6eec2a08cebcad689010deaae1cea684ece4b90a45e24307e",
+      "bytes": 6289
     },
     {
       "path": "src/main/routes/internal-social.ts",
@@ -615,28 +635,28 @@
     },
     {
       "path": "src/main/routes/items.ts",
-      "sha256": "6725c794af706a653c01038987af78cdf7f98db734a325d0d6b2ace0f0a69ae1",
-      "bytes": 4188
+      "sha256": "9b9bcda9e7c96847068140cbf57c914472052b83f4fe9d8cb4ad3a9760af42fb",
+      "bytes": 4230
     },
     {
       "path": "src/main/routes/notifications.ts",
-      "sha256": "83fbc6754f3799f5ff92c920fbd16c335f6a895cd1ea7cf96534639b247c46ff",
-      "bytes": 3608
+      "sha256": "863007fa354581cef6d5e59e6d67717e77d54f3bb1724b90a033f959502b84f1",
+      "bytes": 3629
     },
     {
       "path": "src/main/routes/reports.ts",
-      "sha256": "9579f3a52bc5604732784a608ac831963323d91bcd8b154aec214e9c926c1431",
-      "bytes": 3223
+      "sha256": "a9a2919bc1f9b75d6f32677a7148adfb57a2ffc9d5391a21f649781305009913",
+      "bytes": 3244
     },
     {
       "path": "src/main/routes/storage.ts",
-      "sha256": "4e1b611fb75621e709f8c5203524705fb78012408841dd24b428d95f01020916",
-      "bytes": 2418
+      "sha256": "46184c58fac5d76b5e8eed07756d2092057cf81ff88fcf7e2e1546f45dc6eb41",
+      "bytes": 2439
     },
     {
       "path": "src/main/routes/users.ts",
-      "sha256": "d9e44d77668d542551169535d4ae2229a88c249c5969ae5bbee208bc6563751b",
-      "bytes": 5535
+      "sha256": "da3785dd86b60f449964c55a6d2339f4ba1ca86928e34628beb29fce8a8dcaf4",
+      "bytes": 5619
     },
     {
       "path": "src/realtime/index.ts",
@@ -655,8 +675,8 @@
     },
     {
       "path": "src/shared/http.ts",
-      "sha256": "95f0f51c406a1f92db83e60ecfbb41973e2b8c2d923e70cf1017b0f0e81dc8c5",
-      "bytes": 7922
+      "sha256": "871f202082fe7a15efb508647965c0da73aa66069d1698e6b53e34615fca1d83",
+      "bytes": 10848
     },
     {
       "path": "src/shared/item-colors.ts",
@@ -725,8 +745,8 @@
     },
     {
       "path": "tests/test-duplicate-session.ts",
-      "sha256": "144aa1290417f8adf6c544f135602395d3c6db23b323f082f9ac69e03cdd6784",
-      "bytes": 13305
+      "sha256": "236307cee6a7e2d05d97e77c5fbd2a3c8b4955205ac9cc90f30100642351acb0",
+      "bytes": 12349
     },
     {
       "path": "tests/test-interp.ts",
@@ -744,9 +764,19 @@
       "bytes": 18221
     },
     {
+      "path": "tests/test-outage-resilience.ts",
+      "sha256": "4441c63f49a0382ffa85a81d4a9b94a42618e4e4c5bd0cfeb56613e3bf71fbc4",
+      "bytes": 11363
+    },
+    {
       "path": "tests/test-player-collision.ts",
       "sha256": "e90889d8ad167f5c1608934aa83ff5f4e6974f4a3e0b9bde77ac94b143152533",
       "bytes": 6897
+    },
+    {
+      "path": "tests/test-room-registry.ts",
+      "sha256": "ecde0f795b3f0c9408cb2c872ef3f6c445b41f125461237c2a4b6deaa9ff5409",
+      "bytes": 5931
     },
     {
       "path": "tests/test-tunneling.ts",

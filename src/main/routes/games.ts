@@ -128,7 +128,7 @@ function qp(req: Request, name: string): string | null {
 // GET /games, public endpoint (game browsing)
 gamesRouter.get("/", safeHandler(async (req, res) => {
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   const id = qp(req, "id");
   if (id) {
@@ -147,7 +147,7 @@ gamesRouter.post("/", safeHandler(async (req, res) => {
 
   // Rate limit game creation
   const rl = await requireRateLimit("create_game", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   // REQUIRE authentication
   const sessionUser = await requireAuth(req, res);
@@ -196,7 +196,7 @@ gamesRouter.put("/", safeHandler(async (req, res) => {
 
   // Rate limit
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   // REQUIRE authentication
   const sessionUser = await requireAuth(req, res);
@@ -258,7 +258,7 @@ gamesRouter.delete("/", safeHandler(async (req, res) => {
   if (!originOk(req, res)) return;
 
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   const sessionUser = await requireAuth(req, res);
   if (!sessionUser) return;

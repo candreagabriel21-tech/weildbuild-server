@@ -485,140 +485,157 @@ function leaveRoom(socketId: string, instanceId?: string): { instance: GameInsta
 io.on("connection", (socket) => {
   console.log(`[gamehost] connect ${socket.id} (${authName(socket)})`);
 
-  // game:join { instanceId, gameId, username, avatar, takeover? }
-  socket.on("game:join", async (payload: unknown) => {
-    const p = asRecord(payload);
-    const username = authName(socket); // authenticated name always wins (anti-spoof)
-    const claimed = typeof p.username === "string" ? p.username : "";
-    if (claimed && claimed !== username) {
-      console.warn(
-        `[gamehost] username spoof attempt from ${socket.id}: claimed "${claimed}", authenticated as "${username}"`
-      );
-    }
-    const avatar = smallJson(p.avatar) ? p.avatar ?? null : null;
-    const instanceId = typeof p.instanceId === "string" ? p.instanceId : "";
-    if (!instanceId) {
-      socket.emit("game:error", { code: "instance_not_found", message: "No game instance was provided." });
-      return;
-    }
+/** game:join: put THIS socket into the room (see the membership rules above). */
+async function handleJoin(socket: Socket, payload: unknown) {
+  const p = asRecord(payload);
+  const username = authName(socket); // authenticated name always wins (anti-spoof)
+  const claimed = typeof p.username === "string" ? p.username : "";
+  if (claimed && claimed !== username) {
+    console.warn(
+      `[gamehost] username spoof attempt from ${socket.id}: claimed "${claimed}", authenticated as "${username}"`
+    );
+  }
+  const avatar = smallJson(p.avatar) ? p.avatar ?? null : null;
+  const instanceId = typeof p.instanceId === "string" ? p.instanceId : "";
+  if (!instanceId) {
+    socket.emit("game:error", { code: "instance_not_found", message: "No game instance was provided." });
+    return;
+  }
 
-    const instance = manager.getInstance(instanceId);
-    if (!instance) {
+  const instance = manager.getInstance(instanceId);
+  if (!instance) {
+    socket.emit("game:error", {
+      code: "instance_not_found",
+      message: "Game instance not found. It may have closed. Join the game again.",
+    });
+    return;
+  }
+  if (instance.players.size >= instance.maxPlayers) {
+    socket.emit("game:error", {
+      code: "room_full",
+      message: "This game instance is full. Join the game again to get a new one.",
+    });
+    return;
+  }
+
+  // ONE ACCOUNT, ONE BODY PER ROOM.
+  //   • the other session answers the probe -> it is really playing (another
+  //     tab / device). The newcomer is rejected, unless it asked for a
+  //     takeover, in which case the old session is kicked with a notice.
+  //   • no answer -> it is dead (abrupt leave). It is evicted silently and
+  //     the newcomer joins - re-entering right after leaving just works.
+  const stale = otherSession(instance, username, socket.id);
+  if (stale) {
+    const alive = await probeSession(stale);
+    // The room may have emptied and been disposed while we waited.
+    if (!manager.getInstance(instanceId)) {
       socket.emit("game:error", {
         code: "instance_not_found",
         message: "Game instance not found. It may have closed. Join the game again.",
       });
       return;
     }
-    if (instance.players.size >= instance.maxPlayers) {
+    if (alive && p.takeover !== true) {
       socket.emit("game:error", {
-        code: "room_full",
-        message: "This game instance is full. Join the game again to get a new one.",
-      });
-      return;
-    }
-
-    // ONE ACCOUNT, ONE BODY PER ROOM.
-    //   • the other session answers the probe -> it is really playing (another
-    //     tab / device). The newcomer is rejected, unless it asked for a
-    //     takeover, in which case the old session is kicked with a notice.
-    //   • no answer -> it is dead (abrupt leave). It is evicted silently and
-    //     the newcomer joins - re-entering right after leaving just works.
-    const stale = otherSession(instance, username, socket.id);
-    if (stale) {
-      const alive = await probeSession(stale);
-      // The room may have emptied and been disposed while we waited.
-      if (!manager.getInstance(instanceId)) {
-        socket.emit("game:error", {
-          code: "instance_not_found",
-          message: "Game instance not found. It may have closed. Join the game again.",
-        });
-        return;
-      }
-      if (alive && p.takeover !== true) {
-        socket.emit("game:error", {
-          code: "duplicate_session",
-          role: "newcomer",
-          message:
-            "You are already playing this game in another window or on another device. Close that one, or take over here.",
-        });
-        socket.disconnect(true);
-        console.log(`[gamehost] duplicate join rejected: ${username} (session ${stale} answered the probe)`);
-        return;
-      }
-      leaveRoom(stale, instanceId);
-      // Tell the old session it lost the room. A dead socket never receives
-      // this; a frozen one (backgrounded tab, sleeping laptop) gets a clear
-      // signal the moment it wakes instead of silently talking to nobody.
-      const oldSocket = io.sockets.sockets.get(stale);
-      oldSocket?.emit("game:error", {
         code: "duplicate_session",
-        role: "takenOver",
-        message: "This game was opened again with your account in another window. Only one window can play at a time.",
+        role: "newcomer",
+        message:
+          "You are already playing this game in another window or on another device. Close that one, or take over here.",
       });
-      oldSocket?.disconnect(true);
-      console.log(
-        alive
-          ? `[gamehost] session taken over: ${username} (${stale} -> ${socket.id})`
-          : `[gamehost] dead session evicted: ${username} (${stale} did not answer the probe -> ${socket.id})`
-      );
-    }
-
-    // Leave any previous instance first (same pattern as the old socket server).
-    const previous = manager.findInstanceBySocket(socket.id);
-    if (previous) {
-      const removed = manager.removePlayer(socket.id, previous.id);
-      socket.leave(`instance:${previous.id}`);
-      if (removed) {
-        io.to(`instance:${previous.id}`).emit("game:playerLeft", {
-          socketId: socket.id,
-          username: removed.player.username,
-        });
-        io.to(`instance:${previous.id}`).emit("game:players", manager.getPlayers(previous));
-      }
-    }
-
-    socket.join(`instance:${instanceId}`);
-    // v6.2.7: capture BEFORE addPlayer (this joiner makes the instance
-    // "lived-in" itself). Decides whether the joiner later syncs the live
-    // world state (a second player joining a running instance) or skips
-    // (a fresh instance - the published studio state IS the truth).
-    socket.data.joinedLivedIn = instance.everHadPlayers;
-    const joined = manager.addPlayer(instanceId, {
-      socketId: socket.id,
-      username,
-      avatar,
-      position: [0, 0, 0],
-      rotation: [0, 0, 0],
-    });
-    if (!joined) {
-      socket.emit("game:error", { code: "room_full", message: "This game instance is full." });
+      socket.disconnect(true);
+      console.log(`[gamehost] duplicate join rejected: ${username} (session ${stale} answered the probe)`);
       return;
     }
-
-    // Same emit order as the legacy server: list to joiner → joined notice to
-    // others → full player list broadcast to the room.
-    socket.emit("game:players", manager.getPlayers(joined));
-    socket.to(`instance:${instanceId}`).emit("game:playerJoined", { socketId: socket.id, username, avatar });
-    io.to(`instance:${instanceId}`).emit("game:players", manager.getPlayers(joined));
-
-    // v1.1: boot the server-authoritative simulation for this instance (idempotent;
-    // the world loads from Main once) and register the player. Until the sim is
-    // ready the client's prediction runs alone - snapshots reconcile it after.
-    // v7.1 pass 12: Build to Survive instances run the dedicated BTS room
-    // instead (no world fetch - the client bundles the arena itself).
-    if (isBtsGameId(instance.gameId)) {
-      btsRooms.ensureRoom(instance);
-      btsRooms.join(instance.id, socket.id, username);
-    } else {
-      void worldSims.ensureSim(joined).then(() => {
-        worldSims.playerJoined(instanceId, socket.id, username);
-      });
-    }
-
+    leaveRoom(stale, instanceId);
+    // Tell the old session it lost the room. A dead socket never receives
+    // this; a frozen one (backgrounded tab, sleeping laptop) gets a clear
+    // signal the moment it wakes instead of silently talking to nobody.
+    const oldSocket = io.sockets.sockets.get(stale);
+    oldSocket?.emit("game:error", {
+      code: "duplicate_session",
+      role: "takenOver",
+      message: "This game was opened again with your account in another window. Only one window can play at a time.",
+    });
+    oldSocket?.disconnect(true);
     console.log(
-      `[gamehost] ${username} joined instance ${instanceId} (${joined.players.size}/${joined.maxPlayers})`
+      alive
+        ? `[gamehost] session taken over: ${username} (${stale} -> ${socket.id})`
+        : `[gamehost] dead session evicted: ${username} (${stale} did not answer the probe -> ${socket.id})`
     );
+  }
+
+  // Leave any previous instance first (same pattern as the old socket server).
+  const previous = manager.findInstanceBySocket(socket.id);
+  if (previous) {
+    const removed = manager.removePlayer(socket.id, previous.id);
+    socket.leave(`instance:${previous.id}`);
+    if (removed) {
+      io.to(`instance:${previous.id}`).emit("game:playerLeft", {
+        socketId: socket.id,
+        username: removed.player.username,
+      });
+      io.to(`instance:${previous.id}`).emit("game:players", manager.getPlayers(previous));
+    }
+  }
+
+  socket.join(`instance:${instanceId}`);
+  // v6.2.7: capture BEFORE addPlayer (this joiner makes the instance
+  // "lived-in" itself). Decides whether the joiner later syncs the live
+  // world state (a second player joining a running instance) or skips
+  // (a fresh instance - the published studio state IS the truth).
+  socket.data.joinedLivedIn = instance.everHadPlayers;
+  const joined = manager.addPlayer(instanceId, {
+    socketId: socket.id,
+    username,
+    avatar,
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+  });
+  if (!joined) {
+    socket.emit("game:error", { code: "room_full", message: "This game instance is full." });
+    return;
+  }
+
+  // Same emit order as the legacy server: list to joiner → joined notice to
+  // others → full player list broadcast to the room.
+  socket.emit("game:players", manager.getPlayers(joined));
+  socket.to(`instance:${instanceId}`).emit("game:playerJoined", { socketId: socket.id, username, avatar });
+  io.to(`instance:${instanceId}`).emit("game:players", manager.getPlayers(joined));
+
+  // v1.1: boot the server-authoritative simulation for this instance (idempotent;
+  // the world loads from Main once) and register the player. Until the sim is
+  // ready the client's prediction runs alone - snapshots reconcile it after.
+  // v7.1 pass 12: Build to Survive instances run the dedicated BTS room
+  // instead (no world fetch - the client bundles the arena itself).
+  if (isBtsGameId(instance.gameId)) {
+    btsRooms.ensureRoom(instance);
+    btsRooms.join(instance.id, socket.id, username);
+  } else {
+    void worldSims.ensureSim(joined).then(() => {
+      worldSims.playerJoined(instanceId, socket.id, username);
+    });
+  }
+
+  console.log(
+    `[gamehost] ${username} joined instance ${instanceId} (${joined.players.size}/${joined.maxPlayers})`
+  );
+}
+
+  // game:join { instanceId, gameId, username, avatar, takeover? }
+  // The join is asynchronous (it may wait for a liveness probe). The
+  // joiner sends game:syncWorld as its very next message, and that could
+  // arrive BEFORE this socket is listed as a player - the sync request was
+  // then dropped and the joiner sat behind "Syncing the world" until the
+  // handshake timer gave up. The pending join is kept on the socket and
+  // game:syncWorld waits for it, so message order is always preserved.
+  socket.on("game:join", (payload: unknown) => {
+    const pending = handleJoin(socket, payload);
+    socket.data.pendingJoin = pending;
+    pending
+      .catch(() => {})
+      .finally(() => {
+        if (socket.data.pendingJoin === pending) socket.data.pendingJoin = null;
+      });
   });
 
   // game:pstate { instanceId, x, y, z, yaw, walking, jumping, sprint }
@@ -673,6 +690,9 @@ io.on("connection", (socket) => {
   // chunked (750 parts per message) so huge worlds never trip proxy or
   // socket frame limits.
   socket.on("game:syncWorld", async () => {
+    // A join may still be waiting for its liveness probe: let it finish first,
+    // so this socket is a listed player by the time we look it up.
+    if (socket.data.pendingJoin) await socket.data.pendingJoin;
     const instance = resolvePlayerInstance(socket.id, undefined);
     if (!instance || !instance.players.has(socket.id)) return;
     const livedIn = socket.data.joinedLivedIn === true;

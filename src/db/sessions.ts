@@ -3,6 +3,34 @@ import { prisma } from "./client";
 import { signSessionToken, verifyTicket } from "../shared/jwt";
 import { MAX_SESSIONS_PER_USER, GUEST_SESSION_SECONDS } from "../shared/constants";
 import { isGuestName } from "../shared/safety";
+import { ApiError } from "../shared/http";
+
+/**
+ * "Could not check the session" - NOT "signed out".
+ *
+ * verifySession() has three different answers:
+ *   • a username          -> the session is valid
+ *   • null                -> the session is definitively gone (logout, password
+ *                            change, ban, device limit, forged ticket)
+ *   • throws this error   -> the check itself failed (database / bridge
+ *                            unreachable). The session may be perfectly valid,
+ *                            so NOTHING may treat this as a logout.
+ * Routes let it surface: safeHandler answers 503 { code:
+ * "session_check_unavailable" }, and the client keeps its login untouched.
+ * Before this class existed a failed lookup returned null, so one flaky
+ * database moment answered "authenticated: false" and every player who
+ * reloaded the page was logged out for good (their saved login was deleted).
+ */
+export class SessionCheckUnavailable extends ApiError {
+  constructor() {
+    super(
+      503,
+      "Your login could not be checked just now (the server can't reach its database). You are still signed in - please try again in a moment.",
+      "session_check_unavailable",
+    );
+    this.name = "SessionCheckUnavailable";
+  }
+}
 
 // v1.10.3: in-memory session cache
 // verifySession() runs on EVERY authenticated request and used to hit
@@ -89,6 +117,10 @@ export async function createSession(username: string): Promise<string> {
  * Used by the Main Server (source of truth).
  * v1.10.3: served from the in-memory cache when warm (see above);
  * the DB is only hit on the first use of a token / after its TTL.
+ *
+ * Returns the username, or null when the session is DEFINITIVELY invalid.
+ * Throws SessionCheckUnavailable when the lookup itself fails: an outage
+ * must never be mistaken for "signed out" (see the class comment).
  */
 export async function verifySession(token: string): Promise<string | null> {
   if (!token) return null;
@@ -108,14 +140,16 @@ export async function verifySession(token: string): Promise<string | null> {
     cachePut(token, row.username);
     return row.username;
   } catch {
-    return null;
+    // The row could not be READ. That says nothing about whether it exists.
+    throw new SessionCheckUnavailable();
   }
 }
 
 /**
- * For Realtime/Game Hosts. Unlike verifySession it THROWS when the database
- * can't be reached, so an outage is never mistaken for "signed out".
+ * For Realtime/Game Hosts. Unlike the old verifySession it THROWS when the
+ * database can't be reached, so an outage is never mistaken for "signed out".
  * Bans and sign-outs delete the session row, so this covers both.
+ * Returns false ONLY when the lookup succeeded and found no live session.
  */
 export async function sessionExists(token: string): Promise<boolean> {
   if (await verifySession(token)) return true;

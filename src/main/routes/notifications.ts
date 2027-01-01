@@ -35,7 +35,7 @@ function qp(req: Request, name: string): string | null {
 // GET /notifications, Read notifications. REQUIRES authentication.
 notificationsRouter.get("/", safeHandler(async (req, res) => {
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   const username = qp(req, "username");
   if (!username) return res.status(400).json({ error: "Username required" });

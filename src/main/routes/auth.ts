@@ -57,7 +57,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
   // REGISTER
   if (body.action === "register") {
     const rl = await requireRateLimit("register", clientIp(req));
-    if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+    if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
     const { username, password: pwd } = body;
     const usernameValidation = validateUsername(username);
@@ -95,7 +95,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
     const attemptKey = `${clientIp(req)}_${account}`;
     const rl = (await requireRateLimit("login", attemptKey))
       || (await requireRateLimit("login_account", account));
-    if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+    if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
     const result = await verifyLogin(username, pwd);
     if (result.error) {
@@ -135,7 +135,7 @@ authRouter.post("/", safeHandler(async (req, res) => {
   // GUEST (v1.9.2)
   if (body.action === "guest") {
     const rl = await requireRateLimit("guest", clientIp(req));
-    if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+    if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
     const old = extractToken(req);
     const previous = old ? await verifySession(old) : null;
@@ -192,7 +192,15 @@ authRouter.post("/", safeHandler(async (req, res) => {
     // including this one. Non-guests keep the normal single-session delete.
     let username: string | null = null;
     if (token) {
-      username = await verifySession(token);
+      // The player asked to sign out. If the session cannot be looked up
+      // right now (database unreachable) that must not turn the logout into
+      // an error: deleteSession() below is best-effort and the client drops
+      // its ticket regardless, so the player gets the sign-out they asked for.
+      try {
+        username = await verifySession(token);
+      } catch {
+        username = null;
+      }
     }
     if (username && (await isGuestUser(username))) {
       await purgeGuestUser(username);
@@ -206,7 +214,13 @@ authRouter.post("/", safeHandler(async (req, res) => {
   return res.status(400).json({ error: "Unknown action" });
 }));
 
-// GET /auth, session verification
+// GET /auth, session verification.
+// Three answers, and they must never be confused:
+//   200 { authenticated: true }   the session is valid
+//   200 { authenticated: false }  the session is DEFINITIVELY gone
+//   503 session_check_unavailable the check failed (database unreachable);
+//                                 clients keep their login and try again.
+// verifySession throws for the third case; safeHandler turns it into the 503.
 authRouter.get("/", safeHandler(async (req, res) => {
   const token = extractToken(req);
   if (!token) return res.json({ authenticated: false });

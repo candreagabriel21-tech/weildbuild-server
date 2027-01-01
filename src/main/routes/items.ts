@@ -29,7 +29,7 @@ function qp(req: Request, name: string): string | null {
 // GET /items, public endpoint (catalog browsing)
 itemsRouter.get("/", safeHandler(async (req, res) => {
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   const type = qp(req, "type");
   const id = qp(req, "id");
@@ -52,7 +52,7 @@ itemsRouter.post("/", safeHandler(async (req, res) => {
 
   // Rate limit purchases
   const rl = await requireRateLimit("buy_item", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   // REQUIRE authentication
   const sessionUser = await requireAuth(req, res);

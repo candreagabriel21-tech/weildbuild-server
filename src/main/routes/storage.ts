@@ -42,7 +42,7 @@ storageRouter.get("/download", safeHandler(async (req, res) => {
   }
 
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error });
 
   if (!isB2Configured()) {
     return res.status(503).json({ error: "Storage is not configured" });

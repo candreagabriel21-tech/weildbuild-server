@@ -52,7 +52,7 @@ function qp(req: Request, name: string): string | null {
 // GET /friends, read friend data. REQUIRES authentication for own data.
 friendsRouter.get("/", safeHandler(async (req, res) => {
   const rl = await requireRateLimit("general_api", clientIp(req));
-  if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+  if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
   const username = qp(req, "username");
   const searchQuery = qp(req, "search");
@@ -124,7 +124,7 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
         return res.status(403).json({ error: "You can only send requests as yourself." });
       }
       const rl = await requireRateLimit("general_api", sessionUser);
-      if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+      if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
 
       const result = await sendFriendRequest(body.from, body.to);
       if (result.error) return res.status(400).json(result);
@@ -217,7 +217,7 @@ friendsRouter.post("/", safeHandler(async (req, res) => {
       // invite survives even if they are offline (the realtime push is the
       // instant-delivery path, done by the sender's client).
       const rl = await requireRateLimit("general_api", sessionUser);
-      if (rl) return res.status(429).json({ error: rl.error, retryAfter: rl.retryAfter });
+      if (rl) return res.status(rl.status).json({ code: rl.code, error: rl.error, retryAfter: rl.retryAfter });
       const target = await getUser(body.to);
       if (!target) return res.status(404).json({ error: "Player not found." });
       if (isGuestName(body.to) || !(target.friends || []).includes(sessionUser) || (target.blocked_users || []).includes(sessionUser)) {
