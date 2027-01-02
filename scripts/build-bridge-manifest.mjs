@@ -7,16 +7,26 @@
 // (laptop-bridge.mjs, bridge-updater.mjs, *.bat, *.ps1, prisma/,
 // package.json, package-lock.json, docs) and commit the result:
 //
-//     node scripts/build-bridge-manifest.mjs
+//     node scripts/build-bridge-manifest.mjs          write it
+//     node scripts/build-bridge-manifest.mjs --check  CI: refuse a stale one
 //
 // "remove" lists old bridge files that are not part of the
 // repository any more; the updater deletes them from the laptop
 // (after backing them up) when it finds them.
+//
+// Hashes are computed the way the updater verifies them (contentHash in
+// bridge-updater.mjs): text files with CRLF folded to LF. Git on Windows
+// stores text with LF whatever the working copy looks like, so an exact
+// hash of a CRLF working copy would never match the download - that
+// refused the 1.2.5 update on the laptop (2027-01-02, seven .bat files).
+// Run it AFTER `git add`: it reads `git ls-files`, untracked files are
+// not listed (and the updater would delete them as unknown).
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { contentHash, normalizeContent } from "../bridge-updater.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -60,7 +70,7 @@ const manifest = {
   generatedAt: new Date().toISOString(),
   files: files.sort().map((f) => {
     const buf = fs.readFileSync(path.join(root, f));
-    return { path: f, sha256: crypto.createHash("sha256").update(buf).digest("hex"), bytes: buf.length };
+    return { path: f, sha256: contentHash(buf), bytes: normalizeContent(buf).length };
   }),
   // Old bridge files that used to be copied to laptops. Not in the
   // repository: the updater removes them when it finds them.
@@ -87,6 +97,8 @@ const total = manifest.files.reduce((n, f) => n + f.bytes, 0);
 if (process.argv.includes("--check")) {
   const current = fs.existsSync(path.join(root, "bridge-manifest.json")) ? JSON.parse(fs.readFileSync(path.join(root, "bridge-manifest.json"), "utf8")) : null;
   const strip = (m) => JSON.stringify({ ...m, generatedAt: "" });
+  const crlf = manifest.files.filter((f) => { const b = fs.readFileSync(path.join(root, f.path)); return !b.includes(0) && b.includes("\r\n"); }).map((f) => f.path);
+  if (crlf.length) console.log(`note: ${crlf.length} text file(s) have CRLF in this working copy (${crlf.join(", ")}); git may store them with LF - harmless, the manifest ignores line endings`);
   if (!current || strip(current) !== strip(manifest)) {
     console.error("!!! bridge-manifest.json is stale: run  npm run build:bridge-manifest  and commit it");
     const now = new Map(manifest.files.map((f) => [f.path, f.sha256]));

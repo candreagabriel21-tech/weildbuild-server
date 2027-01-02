@@ -197,9 +197,11 @@ each sha256 before touching anything, backs up the previous set and restarts.
 `BRIDGE_UPDATE_APPLY=0` in `.env` reports updates without installing them,
 `BRIDGE_UPDATE_CHECK=0` switches the updater off.
 
-**When you change files that live on the laptop, run
+**When you change files that live on the laptop, `git add` the files, run
 `npm run build:bridge-manifest` and commit `bridge-manifest.json`,** or the
-updater cannot see the change.
+updater cannot see the change (the builder lists tracked files only). Line
+endings do not matter: text files are hashed with CRLF folded to LF, so a
+Windows checkout, a zip and what GitHub serves always agree.
 
 ---
 
@@ -262,6 +264,7 @@ next start if it does not exist yet and its password is never overwritten.
 | `502` / cold start on first request | Free-tier wake-up (~30-60 s); add the keep-awake monitor. |
 | Build fails: `Could not resolve "react"` / `"zustand"` / `"rapier"` while bundling `engine/` | Those packages must stay in `dependencies` (Render builds with `NODE_ENV=production`, npm skips devDependencies then). |
 | Free hours exhausted (service suspended) | That account hosts more than one always-awake service. Move one to another account. |
+| `update-bridge.bat` says "...does not match the manifest (sha256 ...) - nothing was changed" | The manifest on GitHub does not describe the files there: changed files were committed without rebuilding the manifest (or line endings differ - cannot happen since 1.2.5). Nothing was touched on the laptop. In the repo: `git add -A`, `npm run build:bridge-manifest`, commit `bridge-manifest.json`, push, then `update-bridge.bat` again. |
 | The bridge updated itself into a broken state | Double-click `rollback-bridge.bat`: it puts the previous backup set back and starts again. Backups live in `.bridge-backups/<date>/` (last 3 kept). |
 
 ---

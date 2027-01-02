@@ -13,6 +13,10 @@
 //   2. Every changed file is downloaded into a staging folder and
 //      its sha256 is verified BEFORE anything in the bridge folder
 //      is touched. One bad hash = nothing is applied at all.
+//      LINE ENDINGS DO NOT COUNT: text files are hashed with CRLF folded
+//      to LF (binary files byte-exact). Git on Windows stores text with
+//      LF while a zip may carry CRLF - the 1.2.5 update was refused on
+//      2027-01-02 for exactly that difference, in seven .bat files.
 //   3. Each replaced or removed file is copied to
 //      .bridge-backups/<timestamp>/ first. The three most recent
 //      backup sets are kept.
@@ -38,6 +42,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { execFile } from "node:child_process";
 
 const MANIFEST_NAME = "bridge-manifest.json";
 const MANAGED_FILE = ".bridge-managed.json";
@@ -68,8 +73,21 @@ export function isProtected(rel) {
   return false;
 }
 
+/** The bytes a hash is computed over. Text files (no NUL byte) get CRLF folded
+ *  to LF, so a hash never depends on a checkout's line endings; binary files
+ *  stay byte-exact. latin1 round-trips every byte, nothing is decoded. */
+export function normalizeContent(buf) {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  if (b.includes(0)) return b;
+  return Buffer.from(b.toString("latin1").replace(/\r\n/g, "\n"), "latin1");
+}
+/** The manifest's hash of a file's content (see normalizeContent). */
+export function contentHash(buf) {
+  return crypto.createHash("sha256").update(normalizeContent(buf)).digest("hex");
+}
+/** Hash of a local file, the way the manifest sees it. */
 export function sha256File(file) {
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  return contentHash(fs.readFileSync(file));
 }
 
 export function loadConfig(env) {
@@ -190,9 +208,10 @@ async function stage(dir, manifest, files) {
   const staged = [];
   for (const f of files) {
     const buf = await fetchText(`${manifest.base}/${f.path.split("/").map(encodeURIComponent).join("/")}`);
-    const hash = crypto.createHash("sha256").update(buf).digest("hex");
+    const normalized = normalizeContent(buf);
+    const hash = crypto.createHash("sha256").update(normalized).digest("hex");
     if (hash !== f.sha256) throw new Error(`${f.path}: downloaded file does not match the manifest (sha256 ${hash.slice(0, 12)}… vs ${f.sha256.slice(0, 12)}…), nothing was changed`);
-    if (f.bytes !== undefined && f.bytes !== buf.length) throw new Error(`${f.path}: size does not match the manifest, nothing was changed`);
+    if (f.bytes !== undefined && f.bytes !== normalized.length) throw new Error(`${f.path}: size does not match the manifest, nothing was changed`);
     const target = path.join(staging, ...f.path.split("/"));
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, buf);
@@ -317,10 +336,21 @@ if (isMain) {
     console.log("To undo the last update:      double-click  rollback-bridge.bat");
     process.exit(0);
   }
-  checkAndApply({ dir, log, env: process.env }).then((r) => {
+  checkAndApply({ dir, log, env: process.env }).then(async (r) => {
     // exit codes for update-bridge.bat: 0 = applied (restart needed), 2 = nothing to do, 1 = failed
     console.log(r.error ? `! ${r.error}` : r.summary);
     if (r.error) console.log("Nothing was changed, the bridge keeps running untouched.");
+    // The bridge's own update path runs npm install when package files change
+    // (bridge-updater's in-process restart); the manual path must too, or a
+    // new dependency would be missing after update-bridge.bat.
+    if (!r.error && r.restartNeeded && r.npmInstall) {
+      console.log("package files changed - running npm install (a moment)...");
+      await new Promise((resolve) => execFile(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "--no-audit", "--no-fund"],
+        { cwd: dir, timeout: 7 * 60_000, shell: process.platform === "win32", windowsHide: true }, (err) => {
+          if (err) console.log("! npm install failed - run it by hand in this folder before starting the bridge");
+          resolve();
+        }));
+    }
     process.exit(r.error ? 1 : r.restartNeeded ? 0 : 2);
   }).catch((e) => { console.error(`! update check failed: ${e.message}`); process.exit(1); });
 }

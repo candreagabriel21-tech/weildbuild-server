@@ -1,12 +1,12 @@
 {
   "format": 1,
   "bridgeVersion": "1.2.5",
-  "generatedAt": "2027-01-01T22:34:22.493Z",
+  "generatedAt": "2027-01-02T13:03:01.681Z",
   "files": [
     {
       "path": "DEPLOY.md",
-      "sha256": "a9354e36677beb1acdf9bc2638d40386eab623f87120d6df0606f7edc994f147",
-      "bytes": 13395
+      "sha256": "f05b54e9f2878a9edd3cf5b2ce9f61c7309499e47915ec58300df2616cca1e74",
+      "bytes": 14031
     },
     {
       "path": "README-1.2.4.md",
@@ -15,18 +15,18 @@
     },
     {
       "path": "README-1.2.5.md",
-      "sha256": "4e2f491065eac99ab62b2307c75fa6cb0b93e0836c7a3aed3bf11cb8309e974d",
-      "bytes": 4893
+      "sha256": "eff7c6e11eb14ba2216ebbcb6825cf3c55473b38645314759451d306b9d094f7",
+      "bytes": 6437
     },
     {
       "path": "README.md",
-      "sha256": "12c61f249d7485a7c50dd00c308581011a6a01904ad853ec7b4566c50ffd302a",
-      "bytes": 12664
+      "sha256": "8336930620aded303b87539c7e176d360f305b2fd954ef96869df47b4bbd4004",
+      "bytes": 13022
     },
     {
       "path": "bridge-updater.mjs",
-      "sha256": "a272b0cd0d752b01ddb79e8beb90f7b97ffc7d1c986fcece6e421ef3a3e01745",
-      "bytes": 15733
+      "sha256": "dcba119a0df41a3e3d6d86d22f84839244b6bd458ce14af1943cfb6f43473591",
+      "bytes": 17544
     },
     {
       "path": "data/items/Angry_Face_FACE-13.json",
@@ -215,8 +215,8 @@
     },
     {
       "path": "db.bat",
-      "sha256": "fefcfe8c68a59dea961882da5edb610e0f5287c84a74b2e983866dbe9d44775a",
-      "bytes": 1156
+      "sha256": "11f8e815577a0b9b03b0b3aad9f87e9a189f64e3ccf602beae90c63bcb39f92a",
+      "bytes": 1122
     },
     {
       "path": "engine/editor-settings.ts",
@@ -390,8 +390,8 @@
     },
     {
       "path": "install.bat",
-      "sha256": "7767a5356af87ae4cc81b9011022cd6cc4ca2eda137af77fb6d7088e8aed6b7a",
-      "bytes": 1063
+      "sha256": "779877200ebf52dd141c8ed8f1d72543b20ab0dc1cc9df106d46c4e5f1a83aad",
+      "bytes": 1039
     },
     {
       "path": "laptop-bridge.mjs",
@@ -400,8 +400,8 @@
     },
     {
       "path": "local.bat",
-      "sha256": "4a4c5221bf9cc0cd1a643d9f3663e7b6c448406e35a89a007fe9221a483deffe",
-      "bytes": 53
+      "sha256": "9dedd64789c2f1593d7a2eeaf134c20a712d68cc0a76dbd7b4e31f3073cb61b2",
+      "bytes": 49
     },
     {
       "path": "package-lock.json",
@@ -440,8 +440,8 @@
     },
     {
       "path": "rollback-bridge.bat",
-      "sha256": "a43183623863aef0681969feddfbb3a84f9e77d6fcf8a203340ea022ed62b5a7",
-      "bytes": 730
+      "sha256": "c180ce23b0cd9f18b00486f469b22e31e79000b183dcdc170ace5873bcf19dc6",
+      "bytes": 708
     },
     {
       "path": "scripts/bridge-bat-test.mjs",
@@ -460,8 +460,8 @@
     },
     {
       "path": "scripts/build-bridge-manifest.mjs",
-      "sha256": "d7ac8f7dd3b9a92ec52ad91de1d11c772a6e7f49cc59ee46f67465f7f759ec88",
-      "bytes": 5136
+      "sha256": "376302290f675250af9ef64615dd4c7c2f85ee73327108b5225320e3326d1575",
+      "bytes": 6145
     },
     {
       "path": "scripts/build-world-runtime.mjs",
@@ -495,8 +495,8 @@
     },
     {
       "path": "scripts/updater-test.mjs",
-      "sha256": "92bb022b3b800f7fac74ecbf4291ca0fdac42f51ba176d8ddbed6e46c8970784",
-      "bytes": 7594
+      "sha256": "100d239277ffbd8f0cbd0baa16e6d328c752dc90200354790d8adf34c40d8c72",
+      "bytes": 10244
     },
     {
       "path": "scripts/upgrade-probe.mjs",
@@ -735,13 +735,13 @@
     },
     {
       "path": "start.bat",
-      "sha256": "ce27cdaf2c6876a4dd742347e3a53b2d0d0f575e9947686293f8f202a83e6291",
-      "bytes": 1207
+      "sha256": "6b42ab4882a4ca63bb1174d4b8aa63c041151f43b452edc94bc5cf9e3e2a776c",
+      "bytes": 1180
     },
     {
       "path": "stop.bat",
-      "sha256": "aafa418870e32a714294e4de1630b82b2e3d3b67cbdb045fa5db087993bf2d40",
-      "bytes": 2133
+      "sha256": "26fe5828412d91c63a5df2eaa5fe835e6af22f43669b24b1bc9892736416bf18",
+      "bytes": 2097
     },
     {
       "path": "tests/compat.ts",
@@ -850,8 +850,8 @@
     },
     {
       "path": "update-bridge.bat",
-      "sha256": "2f78e570331fef4b3bdbb3c9ef4be7ad5ffd1c6408829373f68607abc661a551",
-      "bytes": 1491
+      "sha256": "8cda96792c52445459dc6cdb158a178cf456ea4835f8830a66168846756be24f",
+      "bytes": 1451
     }
   ],
   "remove": [

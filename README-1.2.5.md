@@ -76,6 +76,34 @@ Also included:
    browser repository too (same version number, so nobody sees an
    "update available" banner), commit and push. Vercel redeploys.
 
+## Corrected the same day: the updater said "does not match the manifest"
+
+The first 1.2.5 upload had a manifest that could never apply: I had
+converted the seven `.bat` files to CRLF and hashed those bytes, while your
+git stores text files with LF (the Windows default), so GitHub served the
+`.bat` files one byte per line shorter than the manifest said - and the
+updater rightly refuses an update when one hash differs. The manifest was
+not stale, it was wrong.
+
+What is in this corrected release:
+
+- the `.bat` files are LF again (as your repository always stored them)
+- the manifest ignores line endings for text files (`contentHash` in
+  `bridge-updater.mjs`; binary files stay byte-exact), so neither a Windows
+  checkout, a zip nor git's LF storage can break the match again; a CRLF
+  copy on the laptop no longer looks "changed" forever either
+- `scripts/updater-test.mjs` has the case as a regression test;
+  `npm run check:bridge-manifest` tells you whether the manifest is current
+- verified before delivery: every file as git will serve it (LF) matches the
+  corrected manifest under the OLD updater's byte-exact rules, so this
+  update applies on a laptop that still runs the 1.2.4 updater
+
+What to do: copy the contents of this zip over the repository folder
+(replaces `bridge-manifest.json`, the `.bat` files, `bridge-updater.mjs`,
+`scripts/build-bridge-manifest.mjs`, `scripts/updater-test.mjs`, the docs),
+commit, push. Then on the laptop `update-bridge.bat` again. Nothing on the
+laptop was touched by the refused attempts.
+
 ## If the laptop is ever in the stuck state again (it cannot be after this)
 
 - The bridge window or `bridge-log.txt` shows red `!!` lines: that is

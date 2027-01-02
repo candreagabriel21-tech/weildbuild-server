@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 
 const serverDir = process.argv[2] || ".";
 
-const { checkAndApply, restoreLastBackup, planUpdate, safeRelPath, isProtected } = await import(pathToFileURL(path.join(serverDir, "bridge-updater.mjs")).href);
+const { checkAndApply, restoreLastBackup, planUpdate, safeRelPath, isProtected, contentHash, normalizeContent } = await import(pathToFileURL(path.join(serverDir, "bridge-updater.mjs")).href);
 
 let pass = 0, fail = 0;
 const check = (name, ok, detail = "") => { if (ok) { pass++; console.log(`  PASS ${name}`); } else { fail++; console.log(`  FAIL ${name} ${detail}`); } };
@@ -30,7 +30,8 @@ function buildManifest(extra = {}) {
     for (const n of fs.readdirSync(dir)) {
       const r = rel ? `${rel}/${n}` : n;
       if (fs.statSync(path.join(dir, n)).isDirectory()) walk(path.join(dir, n), r);
-      else if (n !== "bridge-manifest.json") files.push({ path: r, sha256: sha(fs.readFileSync(path.join(dir, n))), bytes: fs.statSync(path.join(dir, n)).size });
+      // hashed exactly like scripts/build-bridge-manifest.mjs does
+      else if (n !== "bridge-manifest.json") { const buf = fs.readFileSync(path.join(dir, n)); files.push({ path: r, sha256: contentHash(buf), bytes: normalizeContent(buf).length }); }
     }
   };
   walk(repo);
@@ -128,6 +129,41 @@ try {
   console.log("== unreachable repository ==");
   r = await checkAndApply({ dir: laptop, env: { ...env, BRIDGE_UPDATE_BASE_URL: "http://127.0.0.1:1" }, ...quiet });
   check("returns an error, nothing changes", !!r.error && !r.restartNeeded);
+
+  console.log("== line endings do not matter (git stores LF, a Windows checkout or a zip may carry CRLF) ==");
+  // What refused the 1.2.5 update on 2027-01-02: the manifest carried the hash of
+  // CRLF .bat files while git served them with LF. A CRLF download against the
+  // LF-folded manifest hash must be accepted, and a CRLF copy on the laptop must
+  // not look "changed" forever.
+  fs.rmSync(path.join(repo, "corrupt"), { recursive: true, force: true }); // leftover of the corruption scenario above
+  const lf = Buffer.from("@echo off\necho stop> stop-now.flag\n");
+  const crlf = Buffer.from("@echo off\r\necho stop> stop-now.flag\r\n");
+  write(repo, "stop.bat", crlf);
+  buildManifest({ remove: [] });
+  check("manifest hash is the LF-folded hash, size the LF size", contentHash(crlf) === sha(lf) && normalizeContent(crlf).length === lf.length);
+  r = await run();
+  check("a CRLF file matching the LF hash is applied", !r.error, JSON.stringify(r));
+  check("installed as delivered", fs.readFileSync(path.join(laptop, "stop.bat")).equals(crlf));
+  r = await run();
+  check("a CRLF copy on the laptop is 'up to date', not re-downloaded forever", !r.error && /up to date/.test(r.summary), JSON.stringify(r));
+  fs.writeFileSync(path.join(laptop, "stop.bat"), lf);
+  r = await run();
+  check("an LF copy is 'up to date' too", !r.error && /up to date/.test(r.summary), JSON.stringify(r));
+  write(repo, "stop.bat", Buffer.from("@echo off\r\necho other\r\n"));
+  buildManifest({ remove: [] });
+  r = await run();
+  check("real content change is still applied", !r.error && fs.readFileSync(path.join(laptop, "stop.bat")).equals(Buffer.from("@echo off\r\necho other\r\n")), JSON.stringify(r));
+  const bin = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02])]);
+  write(repo, "img.dat", bin);
+  buildManifest({ remove: [] });
+  r = await run();
+  check("a binary file is added", !r.error && fs.readFileSync(path.join(laptop, "img.dat")).equals(bin), JSON.stringify(r));
+  fs.unlinkSync(path.join(laptop, "img.dat")); // force a download of the changed file
+  write(repo, "img.dat", Buffer.concat([bin.subarray(0, 6), Buffer.from([0x03])]));
+  r = await run(); // manifest still holds the old hash: one changed byte must be refused
+  check("a binary file with one changed byte is refused (byte-exact)", !!r.error && /does not match/.test(r.error), JSON.stringify(r));
+  fs.unlinkSync(path.join(repo, "img.dat")); fs.unlinkSync(path.join(repo, "stop.bat"));
+  buildManifest({ remove: [] }); await run();
 } finally {
   server.close();
   fs.rmSync(tmp, { recursive: true, force: true });

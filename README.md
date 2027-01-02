@@ -167,7 +167,13 @@ node scripts/bridge-chaos-test.mjs     # the bridge against hostile jobs,
                                       # frozen Postgres, stop flag (needs
                                       # node_modules + a built client)
 node scripts/test-bridge-upgrade.mjs   # stale Prisma client after an update
+npm run check:bridge-manifest           # is bridge-manifest.json current?
 ```
+
+`bridge-manifest.json` is rebuilt with `npm run build:bridge-manifest` after
+`git add` (it lists tracked files only). Its hashes ignore line endings for
+text files (binary files stay byte-exact), so git's LF storage on Windows,
+a CRLF working copy and what GitHub serves all match.
 
 Everything GitHub runs on every push, in one go (the unit suites, then the
 smoke test and the bridge test, each on its own fresh stack):
